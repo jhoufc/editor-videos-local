@@ -1,9 +1,9 @@
 import { useCallback } from 'react';
-import { audioTracks } from '../../domain/preview';
 import type { Project } from '../../domain/project';
 import { formatTimecode } from '../../domain/time';
 import type { PlaybackController } from '../playback/playback-controller';
 import { usePlayback } from '../playback/usePlayback';
+import { MasterMeter } from './Meters';
 
 interface MonitorProps {
   project: Project;
@@ -17,7 +17,10 @@ const OVERLAY: Record<string, string> = {
   loading: 'Carregando mídia…',
 };
 
-/** Saída de uma faixa de áudio: <audio> sem controles, dirigido pelo controlador. */
+/**
+ * Voz de uma faixa (vídeo ou áudio): <audio> sem controles, CORS, ligado ao grafo de
+ * mixagem pelo controlador. O <video> do monitor é mudo; o som vem só daqui.
+ */
 function AudioOutput({
   trackId,
   name,
@@ -31,7 +34,15 @@ function AudioOutput({
     (el: HTMLAudioElement | null) => controller.attachAudio(trackId, el),
     [controller, trackId],
   );
-  return <audio ref={attach} preload="auto" data-testid={`audio-out-${name}`} hidden />;
+  return (
+    <audio
+      ref={attach}
+      preload="auto"
+      crossOrigin="anonymous"
+      data-testid={`audio-out-${name}`}
+      hidden
+    />
+  );
 }
 
 export function Monitor({ project, controller, sequenceUs }: MonitorProps) {
@@ -50,10 +61,11 @@ export function Monitor({ project, controller, sequenceUs }: MonitorProps) {
           ref={attach}
           className={status === 'clip' ? '' : 'hidden'}
           preload="auto"
+          muted
           playsInline
           data-testid="preview-video"
         />
-        {audioTracks(project).map((track) => (
+        {project.tracks.map((track) => (
           <AudioOutput
             key={track.id}
             trackId={track.id}
@@ -100,6 +112,7 @@ export function Monitor({ project, controller, sequenceUs }: MonitorProps) {
           {formatTimecode(timeUs, project.fps)}
         </span>
         <span className="hint">/ {formatTimecode(sequenceUs, project.fps)} (sequência)</span>
+        <MasterMeter controller={controller} />
       </div>
     </section>
   );

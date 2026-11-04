@@ -14,6 +14,12 @@ Transformar clipes locais em uma composição editável e arquivo de vídeo fina
 - Feito: 2 faixas de vídeo e 2 de áudio, clipes arrastáveis da biblioteca e entre faixas, lacunas, dividir/aparar sem alterar originais, composição da faixa superior no monitor, áudio de faixas tocado em sincronia básica.
 - Pendente: velocidade (UI), mistura com limitação (P-019), exportação.
 - Miniaturas (antes "desejável") foram antecipadas por pedido explícito da CARTA 003; waveforms continuam desejáveis.
+## Estado (CARTA 004)
+- Feito: velocidade 0,5x–2x (domínio, interface, prévia com tom preservado), áudio de vídeos encobertos, volume/mute por faixa, mixagem com limitador medido, religação de mídia ausente, erros de decodificação diferenciados, contrato audiovisual (`docs/14`).
+- Pendente: exportação (CARTA 005), troca gapless entre cortes (P-012).
+## Estado (CARTA 005)
+- Núcleo funcional do MVP concluído: exportar MP4 1920×1080 H.264/AAC com progresso, cancelamento, verificação e publicação segura, seguindo o contrato (`docs/14`, `docs/15`).
+- Fora deste núcleo: instalador e distribuição (bloqueados por licença, P-029).
 ## Desejável após fluxo completo
 Atalhos adicionais, thumbnails, waveforms, zoom de timeline e ajuste básico de volume.
 ## Pós-MVP [FUTURO]

@@ -2,8 +2,10 @@ import { memo } from 'react';
 import { clipTimelineEndUs, type Clip, type MediaAsset, type Track } from '../../domain/project';
 import { formatUs } from '../../domain/time';
 import { timeToPx, type TimelineScale } from '../../domain/timeline-scale';
+import type { PlaybackController } from '../playback/playback-controller';
 import type { ThumbnailStore } from '../thumbnails/thumbnail-store';
 import { ClipView, type ClipHandlers } from './ClipView';
+import { TrackHeader, type TrackAudioHandlers, type TrackHandlers } from './TrackHeader';
 import type { DropGhost, VisibleWindow } from './types';
 
 interface TrackRowProps {
@@ -21,6 +23,12 @@ interface TrackRowProps {
   visible: VisibleWindow;
   thumbs: ThumbnailStore;
   handlers: ClipHandlers;
+  audioIssue: string | null;
+  controller: PlaybackController;
+  audioHandlers: TrackAudioHandlers;
+  trackHandlers: TrackHandlers;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
   laneRef(trackId: string, el: HTMLDivElement | null): void;
   onLaneDown(): void;
 }
@@ -29,13 +37,16 @@ export const TrackRow = memo(function TrackRow(props: TrackRowProps) {
   const { track, clips, assets, scale, ghost, trim } = props;
   return (
     <div className={`track-row ${track.kind}`} data-testid={`track-${track.name}`}>
-      <div className="track-header" title={track.name}>
-        <span className={`track-kind ${track.kind}`}>
-          {track.kind === 'video' ? 'VÍDEO' : 'ÁUDIO'}
-        </span>
-        <span className="track-name">{track.name}</span>
-        {props.layerHint && <span className="track-hint">{props.layerHint}</span>}
-      </div>
+      <TrackHeader
+        track={track}
+        layerHint={props.layerHint}
+        audioIssue={props.audioIssue}
+        controller={props.controller}
+        handlers={props.audioHandlers}
+        trackHandlers={props.trackHandlers}
+        canMoveUp={props.canMoveUp}
+        canMoveDown={props.canMoveDown}
+      />
       <div
         ref={(el) => props.laneRef(track.id, el)}
         className={`track-lane ${track.kind} ${ghost ? (ghost.valid ? 'drop-ok' : 'drop-bad') : ''}`}

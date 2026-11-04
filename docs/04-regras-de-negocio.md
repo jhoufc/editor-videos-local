@@ -21,3 +21,10 @@
 | RN-018 | Composição: faixa de vídeo de maior `order` cobre as inferiores; lacuna deixa ver a de baixo; nenhuma → preto; mídia ausente na camada visível é opaca (D-026, D-027). | R-004 |
 | RN-019 | Mover entre faixas é uma transação única: tipo compatível, sem colisão no destino, ID/duração/origem preservados; inválido não altera o projeto (D-032). | R-003 |
 | RN-020 | Miniaturas são derivadas, em cache temporário, nunca persistidas no projeto e nunca escrevem na mídia original (D-030). | R-001, R-011 |
+| RN-021 | Velocidade preserva o trecho de origem e o início; duração = round((out − in)/speed) µs; colisão rejeita a operação inteira; sem ripple (D-034). | R-003 |
+| RN-022 | Composição sonora independente da visual: todas as faixas com clipe ativo e áudio contribuem; áudio encoberto continua audível; nenhuma mídia toca duas vezes (D-035). | R-004 |
+| RN-023 | Ganho efetivo da fonte = 0 se a faixa está muda, senão o volume linear (0–2); a mixagem tem limitador e não normaliza (D-036, D-037). | R-004 |
+| RN-024 | Religar exige mesmo tipo, duração ≥ trecho usado e áudio quando o original tinha; caso contrário o projeto não muda (D-038). | R-002 |
+| RN-025 | A exportação usa um snapshot validado; mídias usadas ausentes, ilegíveis, sem o stream necessário ou com codec não decodificável bloqueiam antes do FFmpeg; mídias só importadas não bloqueiam (D-043, D-050). | R-002, R-003 |
+| RN-026 | Nenhum arquivo é publicado sem saída 0 do FFmpeg, verificação por FFprobe e decodificação de amostras; cancelamento ou falha nunca publicam e preservam o destino anterior (D-049, D-050). | R-001, R-005 |
+| RN-027 | Substituir um arquivo existente exige confirmação explícita a cada exportação; o destino nunca pode ser uma mídia de origem ou o arquivo do projeto (D-050). | R-001 |

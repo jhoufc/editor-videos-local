@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { open, rename, stat, unlink } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { access, open, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
 export const MAX_PATH_LENGTH = 4096;
@@ -24,6 +25,21 @@ export function isSafeAbsolutePath(value: unknown): value is string {
     !value.includes('\0') &&
     path.isAbsolute(value)
   );
+}
+
+export type FileAccess = 'ok' | 'missing' | 'permission' | 'not-file';
+
+/** Diagnóstico de leitura de um arquivo (sem abri-lo para escrita). */
+export async function checkFileAccess(filePath: string): Promise<FileAccess> {
+  try {
+    const info = await stat(filePath);
+    if (!info.isFile()) return 'not-file';
+    await access(filePath, fsConstants.R_OK);
+    return 'ok';
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === 'EACCES' || code === 'EPERM' ? 'permission' : 'missing';
+  }
 }
 
 export async function isRegularFile(filePath: string): Promise<boolean> {

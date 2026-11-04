@@ -6,8 +6,17 @@
  * faixa superior deixa ver a inferior; nenhuma → preto. Clipe com mídia ausente
  * na camada visível mostra "mídia ausente" (não é transparente).
  *
- * Áudio (D-028): o áudio embutido de um vídeo acompanha o clipe de vídeo visível;
- * cada faixa de áudio contribui com o clipe ativo nela. Nada é tocado duas vezes.
+ * Áudio (D-035, substitui D-028): composição sonora independente da visual. Em
+ * cada faixa (vídeo OU áudio) o clipe ativo cuja mídia tem áudio é uma fonte, esteja
+ * a imagem visível ou encoberta. Uma fonte por faixa e instante (não há sobreposição
+ * na mesma faixa), então nada toca duas vezes. Ganho = 0 se a faixa está muda,
+ * senão `track.volume`.
+ *
+ * Bordas: intervalo de clipe é [início, fim). Quando um clipe termina exatamente
+ * onde outro começa, no instante da borda vale o que começa.
+ *
+ * Este módulo é o contrato audiovisual (docs/14) usado pela prévia e, no futuro,
+ * pela exportação.
  */
 import { clipAt, nextClipFrom, sequenceDurationUs, timelineToSourceUs } from './edit';
 import { clipTimelineEndUs, type Clip, type MediaAsset, type Project, type Track } from './project';
@@ -67,22 +76,48 @@ export function resolvePreview(project: Project, t: Microseconds): PreviewTarget
   return { kind: 'gap', nextStartUs };
 }
 
-export interface AudioTrackTarget {
-  track: Track;
-  /** Clipe ativo e pronto no instante; ausente = silêncio nesta faixa. */
-  clip?: Clip;
-  asset?: MediaAsset;
-  sourceUs?: Microseconds;
+/** Ganho efetivo da faixa no contrato: muda → 0; senão o volume linear (0–2). */
+export function trackGain(track: Track): number {
+  return track.muted ? 0 : track.volume;
 }
 
-/** O que cada faixa de áudio deve tocar no instante `t`. */
-export function resolveAudio(project: Project, t: Microseconds): AudioTrackTarget[] {
-  return audioTracks(project).map((track) => {
+export interface AudioSource {
+  track: Track;
+  clip: Clip;
+  asset: MediaAsset;
+  /** Instante da mídia original correspondente a `t` (dentro de [in, out)). */
+  sourceUs: Microseconds;
+  /** Velocidade da fonte = velocidade do clipe (o áudio acompanha o vídeo). */
+  speed: number;
+  /** Ganho linear efetivo (0 = inaudível). */
+  gain: number;
+  clipEndUs: Microseconds;
+}
+
+/** Todas as fontes de áudio ativas em `t`, em ordem de exibição das faixas. */
+export function resolveAudioSources(project: Project, t: Microseconds): AudioSource[] {
+  const sources: AudioSource[] = [];
+  for (const track of [...videoTracksTopDown(project), ...audioTracks(project)]) {
     const clip = clipAt(project, track.id, t);
-    const asset = clip && project.assets.find((a) => a.id === clip.assetId);
-    if (!clip || !asset || asset.status !== 'ready' || track.muted) return { track };
-    return { track, clip, asset, sourceUs: clampedSource(clip, t) };
-  });
+    if (!clip) continue;
+    const asset = project.assets.find((a) => a.id === clip.assetId);
+    if (!asset || asset.status !== 'ready' || !asset.audio) continue;
+    sources.push({
+      track,
+      clip,
+      asset,
+      sourceUs: clampedSource(clip, t),
+      speed: clip.speed,
+      gain: trackGain(track),
+      clipEndUs: clipTimelineEndUs(clip),
+    });
+  }
+  return sources;
+}
+
+/** Descrição completa de um instante: imagem visível + fontes sonoras (contrato). */
+export function describeInstant(project: Project, t: Microseconds) {
+  return { video: resolvePreview(project, t), audio: resolveAudioSources(project, t) };
 }
 
 /** Converte o tempo atual da mídia de um clipe de volta para a timeline. */

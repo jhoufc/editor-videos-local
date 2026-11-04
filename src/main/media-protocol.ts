@@ -76,10 +76,20 @@ const textResponse = (status: number, body: string) =>
   new Response(body, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
 
 /** Trata uma requisição do protocolo. Testável sem Electron (Request/Response nativos). */
+export interface MediaProtocolOptions {
+  /**
+   * Origens da própria página do app que podem ler a mídia com CORS (necessário para
+   * o grafo Web Audio da mixagem, D-037). Qualquer outra origem não recebe
+   * Access-Control-Allow-Origin.
+   */
+  allowedOrigins?: readonly string[];
+}
+
 export async function handleMediaRequest(
   request: Request,
   access: MediaAccess,
   thumbs?: ThumbnailFiles,
+  options: MediaProtocolOptions = {},
 ): Promise<Response> {
   if (request.method !== 'GET') return textResponse(405, 'Método não permitido.');
   let url: URL;
@@ -120,6 +130,11 @@ export async function handleMediaRequest(
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
   });
+  const origin = request.headers.get('Origin');
+  if (origin !== null && options.allowedOrigins?.includes(origin)) {
+    headers.set('Access-Control-Allow-Origin', origin);
+    headers.set('Vary', 'Origin');
+  }
   const range = parseRange(request.headers.get('Range'), size);
   if (range === 'invalid') {
     headers.set('Content-Range', `bytes */${size}`);

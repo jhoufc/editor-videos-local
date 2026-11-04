@@ -55,7 +55,7 @@ export const ThumbnailStrip = memo(function ThumbnailStrip({
 
   useEffect(() => {
     if (!requestEnabled) return;
-    const missing = tiles.filter((t) => store.get(asset.id, t.sourceUs) === undefined);
+    const missing = tiles.filter((t) => store.get(asset.id, asset.path, t.sourceUs) === undefined);
     if (missing.length > 0)
       store.want(
         asset,
@@ -66,7 +66,7 @@ export const ThumbnailStrip = memo(function ThumbnailStrip({
   return (
     <div className="thumb-strip" aria-hidden="true">
       {tiles.map((tile) => {
-        const entry = store.get(asset.id, tile.sourceUs);
+        const entry = store.get(asset.id, asset.path, tile.sourceUs);
         return (
           <div
             key={tile.index}

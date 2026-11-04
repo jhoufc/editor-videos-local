@@ -15,7 +15,7 @@ const S = 1_000_000;
 
 function project(): Project {
   const ids = sequentialIds();
-  const p = createProject({ name: 'P', newId: ids });
+  const p = createProject({ initialTracks: 'default', name: 'P', newId: ids });
   const a = addAsset(p, videoAsset());
   if (!a.ok) throw new Error();
   const i = insertClip(a.value, {

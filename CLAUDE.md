@@ -2,7 +2,7 @@
 
 ## Identidade e fase
 
-Editor desktop para iniciantes, offline, não destrutivo; objetivo: edição multifaixa e exportação 1080p. Fase: fundação, nenhum código presumido.
+Editor desktop para iniciantes, offline, não destrutivo; objetivo: edição multifaixa e exportação 1080p. Fase: núcleo funcional do MVP concluído (CARTAs 001–005: edição multifaixa e exportação 1080p); próxima: distribuição, bloqueada pela licença do FFmpeg (P-029). Verifique o código; não presuma o relatado.
 
 ## Fontes de verdade e ordem de leitura
 

@@ -118,3 +118,31 @@ describe('protocolo claro-media (CA-002-10)', () => {
     expect(access.tokenFor('C:\\x\\nao.mp4')).toBeUndefined();
   });
 });
+
+describe('CORS restrito à origem do app (D-037)', () => {
+  it('ecoa só origens permitidas; demais origens não recebem a liberação', async () => {
+    const access = new MediaAccess();
+    const url = mediaUrlForToken(access.grant(media));
+    const opts = { allowedOrigins: ['null', 'http://localhost:5173'] };
+    const appReq = await handleMediaRequest(get(url, { Origin: 'null' }), access, undefined, opts);
+    expect(appReq.headers.get('access-control-allow-origin')).toBe('null');
+    expect(appReq.headers.get('vary')).toBe('Origin');
+    const other = await handleMediaRequest(
+      get(url, { Origin: 'https://evil.example' }),
+      access,
+      undefined,
+      opts,
+    );
+    expect(other.headers.get('access-control-allow-origin')).toBeNull();
+    const none = await handleMediaRequest(get(url), access, undefined, opts);
+    expect(none.headers.get('access-control-allow-origin')).toBeNull();
+    // Sem token válido continua 403, mesmo vindo da origem do app.
+    const forged = await handleMediaRequest(
+      get(`claro-media://media/${'f'.repeat(32)}`, { Origin: 'null' }),
+      access,
+      undefined,
+      opts,
+    );
+    expect(forged.status).toBe(403);
+  });
+});

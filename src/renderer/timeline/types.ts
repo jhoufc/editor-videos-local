@@ -1,29 +1,37 @@
+import type { Placement } from '../../domain/placement';
+import type { TrackKind } from '../../domain/project';
 import type { Microseconds } from '../../domain/time';
 
 /** Dimensões fixas da timeline (px). */
-export const HEADER_PX = 112;
+export const HEADER_PX = 176;
 export const RULER_PX = 26;
-export const TRACK_PX = 52;
+export const TRACK_PX = 64;
 export const THUMB_DISPLAY_PX = 34;
 export const SNAP_PX = 8;
 export const DRAG_THRESHOLD_PX = 3;
 
 /** Destino mostrado antes de soltar (arraste de clipe ou da biblioteca). */
 export interface DropGhost {
-  trackId: string;
+  /** Faixa existente de destino; null quando uma NOVA faixa será criada ao soltar. */
+  trackId: string | null;
+  /** Tipo da nova faixa que será criada (quando trackId é null e válido). */
+  newTrack?: TrackKind;
   startUs: Microseconds;
   durationUs: Microseconds;
   valid: boolean;
   label: string;
+  /** Explicação curta do destino (ex.: "vai para Vídeo 2", "nova faixa") ou do erro. */
+  note?: string;
 }
 
 export type TimelineEdit =
-  | { kind: 'move'; clipId: string; startUs: number; trackId: string }
+  | { kind: 'move'; clipId: string; startUs: number; placement: Placement }
   | { kind: 'trimStart'; clipId: string; startUs: number }
   | { kind: 'trimEnd'; clipId: string; endUs: number };
 
 export interface TimelineHit {
-  trackId: string;
+  /** Faixa sob o ponteiro; null = área sem faixa (timeline vazia ou abaixo das faixas). */
+  trackId: string | null;
   /** Instante sob o ponteiro (bruto, ≥ 0). */
   timeUs: Microseconds;
 }

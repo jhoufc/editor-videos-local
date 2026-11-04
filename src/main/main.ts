@@ -3,8 +3,10 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  Menu,
   protocol,
   session,
+  shell,
   type IpcMainInvokeEvent,
 } from 'electron';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -14,14 +16,26 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runFfprobe } from '../adapters/ffmpeg/ffprobe';
 import { MEDIA_EXTENSIONS, PROJECT_EXTENSION } from '../shared/ipc';
-import { atomicWriteFile, isRegularFile } from './files';
+import { atomicWriteFile, checkFileAccess, isRegularFile } from './files';
 import { createHandlers, registerIpcHandlers } from './ipc-handlers';
 import { log } from './logger';
 import { MediaAccess } from './media-access';
 import { handleMediaRequest, MEDIA_SCHEME } from './media-protocol';
 import { spawnFfmpegRunner, ThumbnailService } from './thumbnail-service';
+import { ExportService } from './export/export-service';
+import { RecentProjects } from './recent-projects';
+import { EXPORT_STATUS_EVENT } from '../shared/ipc';
 
 app.enableSandbox();
+
+// Testes/desenvolvimento podem isolar os dados do app (recentes, cache); nunca no build.
+if (
+  !app.isPackaged &&
+  process.env.CLARO_USER_DATA_DIR &&
+  path.isAbsolute(process.env.CLARO_USER_DATA_DIR)
+) {
+  app.setPath('userData', process.env.CLARO_USER_DATA_DIR);
+}
 
 // Esquema da prévia: seguro e com streaming (necessário a <video> com Range).
 // Não ignora CSP: a página precisa liberar `media-src claro-media:`.
@@ -34,11 +48,22 @@ protocol.registerSchemesAsPrivileged([
       stream: true,
       supportFetchAPI: false,
       bypassCSP: false,
+      // CORS para a mixagem Web Audio (D-037); o handler só libera a origem do app.
+      corsEnabled: true,
     },
   },
 ]);
 
 const mediaAccess = new MediaAccess();
+/**
+ * Origens da própria página (para CORS do protocolo, D-037): o servidor Vite em
+ * desenvolvimento; no build a página é file://, cuja origem o Chromium envia como "null".
+ */
+const appOrigins = devServerUrlForOrigins() ? [devServerUrlForOrigins()!] : ['null', 'file://'];
+function devServerUrlForOrigins(): string | null {
+  const url = !app.isPackaged ? process.env.CLARO_DEV_SERVER_URL : undefined;
+  return url ? new URL(url).origin : null;
+}
 
 /** Executável de FFmpeg (miniaturas): CLARO_FFMPEG_PATH absoluto ou "ffmpeg" no PATH. */
 function ffmpegExecutable(): string {
@@ -53,6 +78,16 @@ const thumbnails = new ThumbnailService({
   cacheDir: thumbCacheDir,
   runner: spawnFfmpegRunner(ffmpegExecutable()),
 });
+// Exportação (CARTA 005): uma por vez, FFmpeg/FFprobe locais; estado enviado só à janela do app.
+const exporter = new ExportService({
+  ffmpeg: ffmpegExecutable(),
+  ffprobe: ffprobeExecutable(),
+  probeSource: (filePath) => runFfprobe(filePath, { executable: ffprobeExecutable() }),
+  checkAccess: checkFileAccess,
+  onStatus: (status) => mainWindow?.webContents.send(EXPORT_STATUS_EVENT, status),
+});
+app.on('before-quit', () => exporter.cancel());
+
 app.on('will-quit', () => {
   try {
     rmSync(thumbCacheDir, { recursive: true, force: true });
@@ -141,10 +176,10 @@ function createWindow(): void {
 
 function registerIpc(): void {
   const handlers = createHandlers({
-    async showOpenMediaDialog() {
+    async showOpenMediaDialog(purpose = 'import') {
       if (!mainWindow) return null;
       const result = await dialog.showOpenDialog(mainWindow, {
-        title: 'Importar mídia',
+        title: purpose === 'relink' ? 'Localizar mídia ausente' : 'Importar mídia',
         properties: ['openFile'],
         filters: [{ name: 'Vídeo e áudio', extensions: [...MEDIA_EXTENSIONS] }],
       });
@@ -169,12 +204,29 @@ function registerIpc(): void {
       return result.canceled ? null : (result.filePath ?? null);
     },
     isRegularFile,
+    checkFileAccess,
     fileSize: async (filePath) => (await stat(filePath)).size,
     readTextFile: (filePath) => readFile(filePath, 'utf8'),
     atomicWriteFile,
     probe: (filePath) => runFfprobe(filePath, { executable: ffprobeExecutable() }),
     mediaAccess,
     thumbnails,
+    exporter,
+    recents: new RecentProjects(
+      path.join(app.getPath('userData'), 'recent-projects.json'),
+      isRegularFile,
+    ),
+    async showExportDialog(suggestedName) {
+      if (!mainWindow) return null;
+      const result = await dialog.showSaveDialog(mainWindow, {
+        title: 'Exportar vídeo',
+        defaultPath: suggestedName,
+        filters: [{ name: 'Vídeo MP4', extensions: ['mp4'] }],
+      });
+      return result.canceled ? null : (result.filePath ?? null);
+    },
+    fileExists: async (filePath) => (await stat(filePath).catch(() => null)) !== null,
+    revealFile: (filePath) => shell.showItemInFolder(filePath),
   });
   registerIpcHandlers(ipcMain, handlers, isTrustedSender);
 }
@@ -183,8 +235,11 @@ app.whenReady().then(() => {
   // App offline: nenhuma permissão de navegador é concedida.
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, callback) => callback(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
+  // Sem menu padrão do Electron: no Windows soltar Alt ativava a barra de menu e
+  // atrapalhava Alt + roda (zoom da timeline). Atalhos do app ficam no renderer (D-056).
+  Menu.setApplicationMenu(null);
   session.defaultSession.protocol.handle(MEDIA_SCHEME, (request) =>
-    handleMediaRequest(request, mediaAccess, thumbnails),
+    handleMediaRequest(request, mediaAccess, thumbnails, { allowedOrigins: appOrigins }),
   );
   registerIpc();
   createWindow();

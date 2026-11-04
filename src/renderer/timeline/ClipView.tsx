@@ -11,9 +11,6 @@ export type ClipDragMode = 'move' | 'trimStart' | 'trimEnd';
 
 export interface ClipHandlers {
   onPointerDown(e: PointerEvent<HTMLDivElement>, clip: Clip, mode: ClipDragMode): void;
-  onPointerMove(e: PointerEvent<HTMLDivElement>): void;
-  onPointerUp(e: PointerEvent<HTMLDivElement>): void;
-  onLostCapture(): void;
 }
 
 interface ClipViewProps {
@@ -79,9 +76,6 @@ export const ClipView = memo(function ClipView({
       }}
       title={`${name} — ${formatUs(durationUs)}${ready ? '' : ' (mídia ausente)'}`}
       onPointerDown={(e) => handlers.onPointerDown(e, clip, 'move')}
-      onPointerMove={handlers.onPointerMove}
-      onPointerUp={handlers.onPointerUp}
-      onLostPointerCapture={handlers.onLostCapture}
     >
       {asset && ready && asset.kind === 'video' && (
         <ThumbnailStrip
@@ -104,6 +98,11 @@ export const ClipView = memo(function ClipView({
           {name}
         </span>
         <span className="clip-duration">{formatUs(durationUs)}</span>
+        {clip.speed !== 1 && (
+          <span className="clip-speed" data-testid="clip-speed">
+            {String(clip.speed).replace('.', ',')}x
+          </span>
+        )}
       </span>
       <div
         className="trim-handle right"

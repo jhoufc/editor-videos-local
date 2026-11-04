@@ -11,23 +11,31 @@ import {
   type ProbedMedia,
   type ResolveMediaUrlResult,
   type ThumbnailResult,
+  type DroppedFileResult,
+  type RecentProject,
+  MAX_DROPPED_FILES,
   type SaveProjectResult,
 } from '../shared/ipc';
+import type { ExportDestination, ExportStatus } from '../shared/export';
 import { fail, ok, type Result } from '../shared/result';
-import { hasExtension, isSafeAbsolutePath, pathKey } from './files';
+import { hasExtension, isSafeAbsolutePath, pathKey, type FileAccess } from './files';
 import { log } from './logger';
 import { MediaAccess } from './media-access';
 import { mediaUrlForToken, thumbUrlForKey } from './media-protocol';
 import { THUMB_MAX_TIMES_PER_REQUEST, type ThumbItem } from './thumbnail-service';
 
+export type MediaDialogPurpose = 'import' | 'relink';
+
 export const MAX_PROJECT_BYTES = 20 * 1024 * 1024;
 
 /** Efeitos colaterais injetados, para que os handlers sejam testáveis sem Electron. */
 export interface HandlerDeps {
-  showOpenMediaDialog(): Promise<string | null>;
+  showOpenMediaDialog(purpose?: MediaDialogPurpose): Promise<string | null>;
   showOpenProjectDialog(): Promise<string | null>;
   showSaveProjectDialog(suggestedName: string): Promise<string | null>;
   isRegularFile(filePath: string): Promise<boolean>;
+  /** Diagnóstico detalhado (ausente × sem permissão); se omitido, usa isRegularFile. */
+  checkFileAccess?(filePath: string): Promise<FileAccess>;
   fileSize(filePath: string): Promise<number>;
   readTextFile(filePath: string): Promise<string>;
   atomicWriteFile(filePath: string, content: string): Promise<void>;
@@ -36,6 +44,27 @@ export interface HandlerDeps {
   /** Registro compartilhado com o protocolo claro-media (criado se omitido). */
   mediaAccess?: MediaAccess;
   /** Gerador de miniaturas (ThumbnailService); ausente = recurso indisponível. */
+  /** Projetos recentes (CARTA 005.1). */
+  recents?: {
+    list(): Promise<RecentProject[]>;
+    touch(filePath: string, name: string): Promise<void>;
+    pathFor(id: string): Promise<string | undefined>;
+    remove(id: string): Promise<boolean>;
+  };
+  /** Exportação (CARTA 005). */
+  exporter?: {
+    start(request: {
+      project: unknown;
+      destination: string;
+      replaceExisting: boolean;
+      protectedPaths?: string[];
+    }): Promise<Result<{ outputPath: string }>>;
+    cancel(): boolean;
+    getStatus(): ExportStatus;
+  };
+  showExportDialog?(suggestedName: string): Promise<string | null>;
+  fileExists?(filePath: string): Promise<boolean>;
+  revealFile?(filePath: string): void;
   thumbnails?: {
     request(input: string, timesUs: number[], ticket: number): Promise<Result<ThumbItem[]>>;
   };
@@ -56,10 +85,16 @@ export function createHandlers(deps: HandlerDeps): HandlerMap {
   const grants = deps.mediaAccess ?? new MediaAccess(platform);
   /** Arquivo associado a cada projeto já salvo/aberto nesta sessão. */
   const projectFiles = new Map<string, string>();
+  /** Destino escolhido no diálogo nativo (nunca vem do renderer) e último arquivo exportado. */
+  let exportDestination: string | null = null;
+  let lastExport: string | null = null;
 
   const openMedia = async (...args: unknown[]): Promise<Result<OpenMediaResult | null>> => {
-    if (args.length !== 0) return fail('IPC_BAD_ARGS', 'Argumentos inesperados.');
-    const chosen = await deps.showOpenMediaDialog();
+    const [purpose] = args;
+    if (args.length > 1 || (args.length === 1 && purpose !== 'import' && purpose !== 'relink')) {
+      return fail('IPC_BAD_ARGS', 'Argumentos inesperados.');
+    }
+    const chosen = await deps.showOpenMediaDialog((purpose as MediaDialogPurpose) ?? 'import');
     if (!chosen) return ok(null);
     if (!hasExtension(chosen, MEDIA_EXTENSIONS)) {
       return fail('MEDIA_EXTENSION_UNSUPPORTED', 'Formato de arquivo não suportado.');
@@ -96,9 +131,15 @@ export function createHandlers(deps: HandlerDeps): HandlerMap {
     if (!token || !hasExtension(filePath, MEDIA_EXTENSIONS)) {
       return fail('MEDIA_NOT_GRANTED', 'Mídia não autorizada para prévia.');
     }
-    if (!(await deps.isRegularFile(filePath))) {
-      return fail('MEDIA_MISSING', 'Arquivo de mídia não encontrado.');
+    const status = deps.checkFileAccess
+      ? await deps.checkFileAccess(filePath)
+      : (await deps.isRegularFile(filePath))
+        ? 'ok'
+        : 'missing';
+    if (status === 'permission') {
+      return fail('MEDIA_PERMISSION', 'Sem permissão para ler o arquivo de mídia.');
     }
+    if (status !== 'ok') return fail('MEDIA_MISSING', 'Arquivo de mídia não encontrado.');
     return ok({ url: mediaUrlForToken(token) });
   };
 
@@ -139,10 +180,8 @@ export function createHandlers(deps: HandlerDeps): HandlerMap {
     });
   };
 
-  const openProject = async (...args: unknown[]): Promise<Result<OpenProjectResult | null>> => {
-    if (args.length !== 0) return fail('IPC_BAD_ARGS', 'Argumentos inesperados.');
-    const chosen = await deps.showOpenProjectDialog();
-    if (!chosen) return ok(null);
+  /** Abre um `.clarocut` já escolhido (diálogo ou lista de recentes). */
+  const openProjectAt = async (chosen: string): Promise<Result<OpenProjectResult>> => {
     if (!hasExtension(chosen, [PROJECT_EXTENSION])) {
       return fail('PROJECT_EXTENSION', `Escolha um arquivo .${PROJECT_EXTENSION}.`);
     }
@@ -171,8 +210,84 @@ export function createHandlers(deps: HandlerDeps): HandlerMap {
     );
     const project: Project = { ...parsed.value, assets };
     projectFiles.set(project.id, chosen);
+    await deps.recents?.touch(chosen, project.name);
     log('info', 'project_opened', { assets: assets.length, missing: missingAssetIds.length });
     return ok({ project, fileName: path.basename(chosen), missingAssetIds });
+  };
+
+  const openProject = async (...args: unknown[]): Promise<Result<OpenProjectResult | null>> => {
+    if (args.length !== 0) return fail('IPC_BAD_ARGS', 'Argumentos inesperados.');
+    const chosen = await deps.showOpenProjectDialog();
+    if (!chosen) return ok(null);
+    return openProjectAt(chosen);
+  };
+
+  const isRecentId = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{24}$/.test(v);
+
+  const recentList = async (...args: unknown[]): Promise<Result<RecentProject[]>> => {
+    if (args.length !== 0) return fail('IPC_BAD_ARGS', 'Argumentos inesperados.');
+    return ok(deps.recents ? await deps.recents.list() : []);
+  };
+
+  const recentOpen = async (...args: unknown[]): Promise<Result<OpenProjectResult>> => {
+    const [id] = args;
+    if (args.length !== 1 || !isRecentId(id))
+      return fail('IPC_BAD_ARGS', 'Projeto recente inválido.');
+    const filePath = await deps.recents?.pathFor(id);
+    if (!filePath)
+      return fail('RECENT_NOT_FOUND', 'Este projeto não está mais na lista de recentes.');
+    if (!(await deps.isRegularFile(filePath))) {
+      return fail(
+        'RECENT_MISSING',
+        'O arquivo deste projeto não foi encontrado (movido ou apagado). Remova-o da lista ou use "Abrir…".',
+      );
+    }
+    return openProjectAt(filePath);
+  };
+
+  const recentRemove = async (...args: unknown[]): Promise<Result<boolean>> => {
+    const [id] = args;
+    if (args.length !== 1 || !isRecentId(id))
+      return fail('IPC_BAD_ARGS', 'Projeto recente inválido.');
+    return ok(deps.recents ? await deps.recents.remove(id) : false);
+  };
+
+  /**
+   * Arquivos soltos do Explorador. Os caminhos chegam do preload (webUtils, só para
+   * File de um arraste real); aqui são revalidados como os do diálogo: absolutos,
+   * extensão suportada, arquivo regular (pastas não), e então concedidos e sondados.
+   */
+  const importDropped = async (...args: unknown[]): Promise<Result<DroppedFileResult[]>> => {
+    const [paths] = args;
+    if (
+      args.length !== 1 ||
+      !Array.isArray(paths) ||
+      paths.length === 0 ||
+      paths.length > MAX_DROPPED_FILES ||
+      !paths.every(isSafeAbsolutePath)
+    ) {
+      return fail('IPC_BAD_ARGS', 'Nenhum arquivo válido foi solto.');
+    }
+    const results: DroppedFileResult[] = [];
+    for (const filePath of paths as string[]) {
+      const fileName = path.basename(filePath);
+      if (!hasExtension(filePath, MEDIA_EXTENSIONS)) {
+        results.push({ fileName, error: 'formato não suportado' });
+        continue;
+      }
+      if (!(await deps.isRegularFile(filePath))) {
+        results.push({ fileName, error: 'não é um arquivo (pastas não são importadas)' });
+        continue;
+      }
+      grants.grant(filePath);
+      const probed = await deps.probe(filePath);
+      results.push(
+        probed.ok
+          ? { fileName, path: filePath, probed: probed.value }
+          : { fileName, error: probed.error.message },
+      );
+    }
+    return ok(results);
   };
 
   const saveProject = async (...args: unknown[]): Promise<Result<SaveProjectResult | null>> => {
@@ -211,11 +326,82 @@ export function createHandlers(deps: HandlerDeps): HandlerMap {
       return fail('PROJECT_SAVE_FAILED', `Não foi possível salvar o projeto (${code}).`);
     }
     projectFiles.set(project.id, target);
+    await deps.recents?.touch(target, project.name);
     log('info', 'project_saved', { clips: project.clips.length });
     return ok({ fileName: path.basename(target) });
   };
 
+  const exportChooseDestination = async (
+    ...args: unknown[]
+  ): Promise<Result<ExportDestination | null>> => {
+    const [suggested] = args;
+    if (args.length !== 1 || typeof suggested !== 'string' || suggested.length > 200) {
+      return fail('IPC_BAD_ARGS', 'Nome sugerido inválido.');
+    }
+    if (!deps.showExportDialog) return fail('EXPORT_UNAVAILABLE', 'Exportação indisponível.');
+    // eslint-disable-next-line no-control-regex
+    const cleaned = suggested.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim();
+    const chosen = await deps.showExportDialog(`${cleaned || 'video'}.mp4`);
+    if (!chosen) return ok(null);
+    const target = path.extname(chosen).toLowerCase() === '.mp4' ? chosen : `${chosen}.mp4`;
+    if (!isSafeAbsolutePath(target)) return fail('EXPORT_DEST_INVALID', 'Destino inválido.');
+    exportDestination = target;
+    const exists = deps.fileExists ? await deps.fileExists(target) : false;
+    return ok({ fileName: path.basename(target), exists });
+  };
+
+  const exportStart = async (...args: unknown[]): Promise<Result<{ outputName: string }>> => {
+    const [request] = args;
+    if (
+      args.length !== 1 ||
+      !isPlainObject(request) ||
+      Object.keys(request).sort().join() !== 'project,replaceExisting' ||
+      typeof request.replaceExisting !== 'boolean'
+    ) {
+      return fail('IPC_BAD_ARGS', 'Pedido de exportação inválido.');
+    }
+    if (!deps.exporter) return fail('EXPORT_UNAVAILABLE', 'Exportação indisponível.');
+    if (!exportDestination) {
+      return fail('EXPORT_NO_DESTINATION', 'Escolha o destino antes de exportar.');
+    }
+    const projectId = isPlainObject(request.project) ? request.project.id : undefined;
+    const projectFile = typeof projectId === 'string' ? projectFiles.get(projectId) : undefined;
+    const result = await deps.exporter.start({
+      project: request.project,
+      destination: exportDestination,
+      replaceExisting: request.replaceExisting,
+      protectedPaths: projectFile ? [projectFile] : [],
+    });
+    if (!result.ok) return result;
+    lastExport = result.value.outputPath;
+    return ok({ outputName: path.basename(result.value.outputPath) });
+  };
+
+  const exportCancel = async (...args: unknown[]): Promise<Result<boolean>> => {
+    if (args.length !== 0) return fail('IPC_BAD_ARGS', 'Argumentos inesperados.');
+    return ok(deps.exporter?.cancel() ?? false);
+  };
+  const exportStatus = async (...args: unknown[]): Promise<Result<ExportStatus>> => {
+    if (args.length !== 0 || !deps.exporter) return fail('IPC_BAD_ARGS', 'Argumentos inesperados.');
+    return ok(deps.exporter.getStatus());
+  };
+  const exportReveal = async (...args: unknown[]): Promise<Result<boolean>> => {
+    if (args.length !== 0) return fail('IPC_BAD_ARGS', 'Argumentos inesperados.');
+    if (!lastExport || !deps.revealFile) return ok(false);
+    deps.revealFile(lastExport);
+    return ok(true);
+  };
+
   return {
+    [IPC_CHANNELS.exportChooseDestination]: exportChooseDestination,
+    [IPC_CHANNELS.exportStart]: exportStart,
+    [IPC_CHANNELS.exportCancel]: exportCancel,
+    [IPC_CHANNELS.exportStatus]: exportStatus,
+    [IPC_CHANNELS.exportReveal]: exportReveal,
+    [IPC_CHANNELS.importDropped]: importDropped,
+    [IPC_CHANNELS.recentList]: recentList,
+    [IPC_CHANNELS.recentOpen]: recentOpen,
+    [IPC_CHANNELS.recentRemove]: recentRemove,
     [IPC_CHANNELS.openMedia]: openMedia,
     [IPC_CHANNELS.probeMedia]: probeMedia,
     [IPC_CHANNELS.resolveMediaUrl]: resolveMediaUrl,

@@ -24,3 +24,15 @@
 | Histórico | Concluído |
 | UX (thumbnails) | Miniaturas antecipadas na CARTA 003; waveforms pendentes |
 | Exportar, Distribuição | Não iniciados |
+## Estado após CARTA 004
+| Épico | Estado |
+|---|---|
+| Velocidade | Concluído (domínio, UI, prévia) |
+| Prévia | Composição + mixagem multifaixa com limitador; não gapless (P-012) |
+| Mídia | Religação concluída |
+| Exportar | Próximo (CARTA 005), guiado por `docs/14` |
+## Estado após CARTA 005
+| Épico | Estado |
+|---|---|
+| Exportar | Concluído (MP4 Full HD verificado) |
+| Distribuição | Próximo; bloqueado por licença do FFmpeg (P-029) |

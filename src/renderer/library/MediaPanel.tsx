@@ -24,11 +24,19 @@ interface MediaPanelProps {
   busy: boolean;
   onImport(): void;
   onInsert(assetId: string): void;
+  onRelink(assetId: string): void;
   onDragStart(e: PointerEvent<HTMLElement>, asset: MediaAsset): void;
 }
 
 /** Biblioteca: arraste o cartão para a timeline ou use o botão (alternativa acessível). */
-export function MediaPanel({ assets, busy, onImport, onInsert, onDragStart }: MediaPanelProps) {
+export function MediaPanel({
+  assets,
+  busy,
+  onImport,
+  onInsert,
+  onRelink,
+  onDragStart,
+}: MediaPanelProps) {
   return (
     <section className="media" aria-labelledby="media-title">
       <div className="section-head">
@@ -61,13 +69,25 @@ export function MediaPanel({ assets, busy, onImport, onInsert, onDragStart }: Me
                   <div className="asset-meta" title={describeAsset(asset)}>
                     {describeAsset(asset)} · {STATUS_LABEL[asset.status]}
                   </div>
-                  <button
-                    onClick={() => onInsert(asset.id)}
-                    disabled={busy || !ready}
-                    aria-label={`Inserir ${name} no fim da faixa`}
-                  >
-                    Inserir
-                  </button>
+                  {asset.status === 'missing' ? (
+                    <button
+                      onClick={() => onRelink(asset.id)}
+                      disabled={busy}
+                      className="relink"
+                      data-testid="relink"
+                      aria-label={`Localizar arquivo de ${name}`}
+                    >
+                      Localizar…
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => onInsert(asset.id)}
+                      disabled={busy || !ready}
+                      aria-label={`Inserir ${name} no fim da faixa`}
+                    >
+                      Inserir
+                    </button>
+                  )}
                 </li>
               );
             })}

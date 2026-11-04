@@ -124,7 +124,7 @@ describe.skipIf(!available)('fluxo real com FFprobe', () => {
     const probed = (await handlers[IPC_CHANNELS.probeMedia](video)) as Result<ProbedMedia>;
     if (!probed.ok) throw new Error(probed.error.message);
 
-    let project: Project = createProject({ name: 'Integração' });
+    let project: Project = createProject({ initialTracks: 'default', name: 'Integração' });
     const added = addAsset(project, mediaAssetFromProbe(crypto.randomUUID(), video, probed.value));
     if (!added.ok) throw new Error(added.error.message);
     const inserted = insertClip(added.value, {

@@ -8,7 +8,7 @@ import {
   splitClip,
   trimClipStart,
 } from '../../src/domain/edit';
-import { resolveAudio, resolvePreview } from '../../src/domain/preview';
+import { resolveAudioSources, resolvePreview } from '../../src/domain/preview';
 import {
   addAsset,
   clipTimelineDurationUs,
@@ -52,7 +52,7 @@ const unwrap = <T>(r: { ok: true; value: T } | { ok: false; error: { message: st
 
 function setup() {
   const ids = sequentialIds();
-  let p = createProject({ name: 'Multi', newId: ids });
+  let p = createProject({ initialTracks: 'default', name: 'Multi', newId: ids });
   for (const a of [RED, BLUE, TONE]) p = unwrap(addAsset(p, a));
   const byName = (n: string) => p.tracks.find((t) => t.name === n)!.id;
   return {
@@ -220,18 +220,24 @@ describe('composição (D-027, CA-003-09/10)', () => {
   });
 });
 
-describe('áudio por faixa (D-028, CA-003-11)', () => {
-  it('cada faixa toca só o próprio clipe; vídeo nunca aparece nas faixas de áudio', () => {
-    const { p, V1, A1, A2 } = setup();
+describe('fontes de áudio por faixa (D-035, substitui D-028)', () => {
+  it('cada faixa contribui com o próprio clipe ativo; fora do intervalo não toca', () => {
+    const { p, V1, A1 } = setup();
     const a = insert(insert(p, V1, RED.id, 0, cid(1)), A1, TONE.id, 1 * S, cid(2));
-    const at2 = resolveAudio(a, 2 * S);
-    expect(at2.map((x) => x.track.id)).toEqual([A1, A2]);
-    expect(at2[0]).toMatchObject({ clip: { id: cid(2) }, sourceUs: 1 * S });
-    expect(at2[1]!.clip).toBeUndefined();
-    expect(resolveAudio(a, 0.5 * S).every((x) => !x.clip)).toBe(true);
-    expect(resolveAudio(a, 4 * S).every((x) => !x.clip)).toBe(true); // após o ponto de saída
+    const at2 = resolveAudioSources(a, 2 * S);
+    expect(at2.map((x) => [x.track.id, x.clip.id, x.sourceUs])).toEqual([
+      [V1, cid(1), 2 * S],
+      [A1, cid(2), 1 * S],
+    ]);
+    expect(resolveAudioSources(a, 0.5 * S).map((x) => x.clip.id)).toEqual([cid(1)]);
+    expect(resolveAudioSources(a, 4.5 * S).map((x) => x.clip.id)).toEqual([cid(1)]); // tom acabou em 4 s
+  });
+
+  it('faixa muda continua listada com ganho 0 (inaudível)', () => {
+    const { p, A1 } = setup();
+    const a = insert(p, A1, TONE.id, 0, cid(1));
     const muted = { ...a, tracks: a.tracks.map((t) => (t.id === A1 ? { ...t, muted: true } : t)) };
-    expect(resolveAudio(muted, 2 * S)[0]!.clip).toBeUndefined();
+    expect(resolveAudioSources(muted, 1 * S)[0]).toMatchObject({ gain: 0 });
   });
 });
 

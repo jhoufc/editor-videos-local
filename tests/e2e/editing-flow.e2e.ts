@@ -77,6 +77,10 @@ test.beforeAll(async () => {
     executablePath: require('electron') as unknown as string,
     args: ['.'],
     cwd: path.resolve(import.meta.dirname, '..', '..'),
+    env: {
+      ...process.env,
+      CLARO_USER_DATA_DIR: await mkdtemp(path.join(tmpdir(), 'claro-userdata-')),
+    },
   });
   await app.evaluate(
     ({ dialog }, paths) => {
@@ -153,7 +157,10 @@ test('importar → visualizar → editar → salvar → reabrir', async () => {
   ).toMatchObject({ ok: false, error: { code: 'MEDIA_NOT_GRANTED' } });
 
   // 1–2. Criar projeto, importar e inserir.
-  await page.getByRole('button', { name: 'Novo projeto' }).click();
+  await page
+    .getByRole('toolbar', { name: 'Ações do projeto' })
+    .getByRole('button', { name: 'Novo projeto' })
+    .click();
   await page.getByRole('button', { name: 'Importar…' }).click();
   await expect(notice()).toContainText('importada');
   await expect(page.getByText('640×360')).toBeVisible();
@@ -221,8 +228,24 @@ test('importar → visualizar → editar → salvar → reabrir', async () => {
   await expect.poll(async () => (await clipBox(1)).startS).toBeCloseTo(3.5, 1);
   const edited = await clipBox(1);
 
-  // Sobreposição proibida: arrastar sobre a primeira parte não é aplicado.
+  // Sobreposição (CARTA 005.1, D-054): soltar sobre a primeira parte cria uma nova faixa,
+  // mantém o instante pretendido e não mexe na primeira parte; desfazer reverte tudo.
+  const rightId = await clips().nth(1).getAttribute('data-clip-id');
+  const leftStyle = () =>
+    page
+      .getByTestId('track-Vídeo 1')
+      .getByTestId('clip')
+      .first()
+      .evaluate((el: HTMLElement) => `${el.style.left}|${el.style.width}`);
+  const leftBefore = await leftStyle();
   await drag(clips().nth(1), -PX_PER_SECOND * 2.5);
+  await expect(page.getByTestId('track-Vídeo 2').getByTestId('clip')).toHaveAttribute(
+    'data-clip-id',
+    rightId!,
+  );
+  expect(await leftStyle()).toBe(leftBefore);
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('track-Vídeo 2')).toHaveCount(0);
   expect(await clipBox(1)).toEqual(edited);
 
   // 10. Desfazer (Ctrl+Z) volta o aparo de início; refazer (botão) reaplica.
@@ -237,7 +260,7 @@ test('importar → visualizar → editar → salvar → reabrir', async () => {
   await expect(notice()).toContainText('Projeto salvo');
   await expect(page.getByTestId('project-title')).not.toContainText('alterado');
   const saved = JSON.parse(await readFile(projectFile, 'utf8'));
-  expect(saved.schemaVersion).toBe(1);
+  expect(saved.schemaVersion).toBe(2);
   expect(saved.clips).toHaveLength(2);
   const assetDur = saved.assets[0].durationUs as number;
   const [left, right] = [...saved.clips].sort(
@@ -250,7 +273,7 @@ test('importar → visualizar → editar → salvar → reabrir', async () => {
   expect(Math.abs(right.sourceOutUs - (assetDur - 0.5 * S))).toBeLessThanOrEqual(34_000);
 
   await page.getByRole('button', { name: 'Fechar' }).click();
-  await expect(page.getByText('Bem-vindo ao CLARO Cut')).toBeVisible();
+  await expect(page.getByTestId('home')).toBeVisible();
   await page.getByRole('button', { name: 'Abrir…' }).click();
   await expect(notice()).toContainText('aberto');
   await expect(clips()).toHaveCount(2);
@@ -324,11 +347,14 @@ test('codec incompatível e mídia ausente geram erro claro sem travar (CA-002-1
     { media: avi, project: otherProject },
   );
 
-  await page.getByRole('button', { name: 'Novo projeto' }).click();
+  await page
+    .getByRole('toolbar', { name: 'Ações do projeto' })
+    .getByRole('button', { name: 'Novo projeto' })
+    .click();
   await page.getByRole('button', { name: 'Importar…' }).click();
   await expect(notice()).toContainText('importada');
   await page.getByRole('button', { name: /Inserir .* no fim da faixa/ }).click();
-  await expect(page.getByRole('alert')).toContainText('não consegue decodificar', {
+  await expect(page.getByRole('alert')).toContainText('não suporta o vídeo', {
     timeout: 15_000,
   });
   // A interface segue responsiva: editar continua possível.
@@ -346,5 +372,7 @@ test('codec incompatível e mídia ausente geram erro claro sem travar (CA-002-1
   await expect(clips()).toHaveCount(1);
   await expect(clips().first()).toHaveClass(/unavailable/);
   await expect(page.getByText('Mídia ausente neste trecho.')).toBeVisible();
-  await expect(page.getByRole('button', { name: /Inserir .* no fim da faixa/ })).toBeDisabled();
+  // Mídia ausente não pode ser inserida; a biblioteca oferece religação (CARTA 004).
+  await expect(page.getByRole('button', { name: /Inserir .* no fim da faixa/ })).toHaveCount(0);
+  await expect(page.getByTestId('relink')).toBeVisible();
 });

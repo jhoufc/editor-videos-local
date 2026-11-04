@@ -18,9 +18,12 @@ import {
   rangesOverlap,
   validateProject,
   randomId,
+  isValidSpeed,
+  isValidVolume,
   type Clip,
   type IdFactory,
   type Project,
+  type Track,
 } from './project';
 import { frameDurationUs, isMicroseconds, type Microseconds } from './time';
 
@@ -307,4 +310,57 @@ export function removeClip(project: Project, clipId: string): Result<Project> {
     project,
     project.clips.filter((c) => c.id !== clipId),
   );
+}
+
+/**
+ * Altera a velocidade preservando o trecho de origem (sourceIn/sourceOut) e o início
+ * na timeline; a duração passa a ser round((out − in) / speed) µs (D-034). Colisão
+ * com o próximo clipe rejeita a operação inteira (sem ripple).
+ */
+export function setClipSpeed(project: Project, clipId: string, speed: number): Result<Project> {
+  const found = findClip(project, clipId);
+  if (!found.ok) return found;
+  if (!isValidSpeed(speed)) {
+    return fail('SPEED_INVALID', 'A velocidade deve estar entre 0,5x e 2x.');
+  }
+  if (speed === found.value.speed) return fail('EDIT_NOOP', 'Nada mudou.');
+  const updated: Clip = { ...found.value, speed };
+  if (collides(project, updated)) {
+    return fail(
+      'SPEED_OVERLAP',
+      `Em ${String(speed).replace('.', ',')}x o clipe ficaria sobreposto ao próximo na mesma faixa.`,
+    );
+  }
+  return replaceClip(project, updated);
+}
+
+function updateTrack(
+  project: Project,
+  trackId: string,
+  change: (track: Track) => Track,
+): Result<Project> {
+  const track = project.tracks.find((t) => t.id === trackId);
+  if (!track) return fail('TRACK_NOT_FOUND', 'Faixa não encontrada.');
+  const next = change(track);
+  if (next.volume === track.volume && next.muted === track.muted) {
+    return fail('EDIT_NOOP', 'Nada mudou.');
+  }
+  const candidate: Project = {
+    ...project,
+    tracks: project.tracks.map((t) => (t.id === trackId ? next : t)),
+  };
+  const issues = validateProject(candidate);
+  if (issues.length > 0) return fail('EDIT_INVALID', `Operação inválida: ${issues[0]}`);
+  return ok(candidate);
+}
+
+/** Volume linear da faixa (0–2). Persistente e desfazível. */
+export function setTrackVolume(project: Project, trackId: string, volume: number): Result<Project> {
+  if (!isValidVolume(volume)) return fail('VOLUME_INVALID', 'O volume deve estar entre 0% e 200%.');
+  return updateTrack(project, trackId, (t) => ({ ...t, volume }));
+}
+
+/** Silencia/reativa o áudio da faixa (vídeo ou áudio). Persistente e desfazível. */
+export function setTrackMuted(project: Project, trackId: string, muted: boolean): Result<Project> {
+  return updateTrack(project, trackId, (t) => ({ ...t, muted }));
 }

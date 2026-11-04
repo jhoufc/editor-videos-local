@@ -1,4 +1,5 @@
 import type { MediaKind, Project, Rational } from '../domain/project';
+import type { ExportDestination, ExportStartRequest, ExportStatus } from './export';
 import type { Result } from './result';
 
 /** Únicos canais IPC registrados no main. Qualquer outro não tem handler. */
@@ -9,7 +10,35 @@ export const IPC_CHANNELS = {
   requestThumbnails: 'claro:media:thumbnails',
   openProject: 'claro:project:open',
   saveProject: 'claro:project:save',
+  exportChooseDestination: 'claro:export:destination',
+  exportStart: 'claro:export:start',
+  exportCancel: 'claro:export:cancel',
+  exportStatus: 'claro:export:status',
+  exportReveal: 'claro:export:reveal',
+  importDropped: 'claro:media:dropped',
+  recentList: 'claro:recent:list',
+  recentOpen: 'claro:recent:open',
+  recentRemove: 'claro:recent:remove',
 } as const;
+
+/** Máximo de arquivos por arraste externo (evita importar pastas inteiras por engano). */
+export const MAX_DROPPED_FILES = 20;
+
+export type DroppedFileResult =
+  { fileName: string; path: string; probed: ProbedMedia } | { fileName: string; error: string };
+
+export interface RecentProject {
+  /** ID opaco (hash do caminho); o renderer nunca envia caminhos para abrir recentes. */
+  id: string;
+  name: string;
+  fileName: string;
+  folder: string;
+  lastOpenedAt: string;
+  available: boolean;
+}
+
+/** Único canal main → renderer: estado da exportação (somente leitura). */
+export const EXPORT_STATUS_EVENT = 'claro:export:status-changed';
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
 
@@ -65,12 +94,31 @@ export interface SaveProjectResult {
 
 /** API exposta pelo preload em `window.claro`. `null` = diálogo cancelado. */
 export interface ClaroApi {
-  openMedia(): Promise<Result<OpenMediaResult | null>>;
+  /** `relink` muda só o título do diálogo; a validação é a mesma. */
+  openMedia(purpose?: 'import' | 'relink'): Promise<Result<OpenMediaResult | null>>;
   probeMedia(path: string): Promise<Result<ProbedMedia>>;
   resolveMediaUrl(path: string): Promise<Result<ResolveMediaUrlResult>>;
   requestThumbnails(request: ThumbnailRequest): Promise<Result<ThumbnailResult>>;
   openProject(): Promise<Result<OpenProjectResult | null>>;
   saveProject(request: SaveProjectRequest): Promise<Result<SaveProjectResult | null>>;
+  /** Diálogo nativo de destino (o caminho fica no main; o renderer só vê o nome). */
+  exportChooseDestination(suggestedName: string): Promise<Result<ExportDestination | null>>;
+  /** Inicia a exportação do snapshot enviado; resolve ao terminar (sucesso, falha ou cancelamento). */
+  exportStart(request: ExportStartRequest): Promise<Result<{ outputName: string }>>;
+  exportCancel(): Promise<Result<boolean>>;
+  exportStatus(): Promise<Result<ExportStatus>>;
+  /** Mostra o último arquivo exportado no gerenciador de arquivos. */
+  exportReveal(): Promise<Result<boolean>>;
+  /**
+   * Importa arquivos soltos do sistema (arraste do Explorador). Recebe objetos File do
+   * evento de drop; o preload obtém os caminhos reais (webUtils) e o main valida tudo.
+   */
+  importDroppedFiles(files: File[]): Promise<Result<DroppedFileResult[]>>;
+  recentList(): Promise<Result<RecentProject[]>>;
+  recentOpen(id: string): Promise<Result<OpenProjectResult>>;
+  recentRemove(id: string): Promise<Result<boolean>>;
+  /** Assina mudanças de estado da exportação; devolve a função para cancelar a assinatura. */
+  onExportStatus(listener: (status: ExportStatus) => void): () => void;
 }
 
 /** Extensões aceitas na importação (decisão D-005). */

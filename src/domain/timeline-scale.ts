@@ -37,3 +37,15 @@ export function rulerStepUs(scale: TimelineScale, targetPx = 80): Microseconds {
   const seconds = steps.find((s) => s * scale.pxPerSecond >= targetPx) ?? 600;
   return Math.round(seconds * US_PER_SECOND);
 }
+
+/**
+ * Zoom com âncora (Alt + roda, D-055): rolagem horizontal para que o instante `anchorUs`
+ * continue a `cursorOffsetPx` da borda esquerda da área de clipes na nova escala.
+ */
+export function anchoredScrollLeft(
+  anchorUs: Microseconds,
+  scale: TimelineScale,
+  cursorOffsetPx: number,
+): number {
+  return Math.max(0, timeToPx(anchorUs, scale) - cursorOffsetPx);
+}

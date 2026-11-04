@@ -6,7 +6,8 @@ const FFMPEG = process.env.CLARO_FFMPEG_PATH ?? 'ffmpeg';
  * Cor média do centro de uma imagem (PNG/JPEG em memória), decodificada pelo
  * próprio FFmpeg — sem dependências extras de imagem nos testes.
  */
-export function centerColor(image: Buffer): { r: number; g: number; b: number } {
+/** `fraction` = fração da largura/altura amostrada no centro (padrão 1/3). */
+export function centerColor(image: Buffer, fraction = 3): { r: number; g: number; b: number } {
   const out = spawnSync(
     FFMPEG,
     [
@@ -15,7 +16,7 @@ export function centerColor(image: Buffer): { r: number; g: number; b: number } 
       '-i',
       'pipe:0',
       '-vf',
-      'crop=iw/3:ih/3,scale=1:1:flags=area',
+      `crop=iw/${fraction}:ih/${fraction},scale=1:1:flags=area`,
       '-frames:v',
       '1',
       '-f',

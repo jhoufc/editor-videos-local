@@ -21,7 +21,16 @@ const isObject = (v: unknown): v is Raw => typeof v === 'object' && v !== null &
  * Migrações de schema: cada entrada converte da versão N para N+1.
  * Vazio enquanto só existe a versão 1; toda nova versão DEVE adicionar migração aqui.
  */
-const MIGRATIONS: Record<number, (raw: Raw) => Raw> = {};
+const MIGRATIONS: Record<number, (raw: Raw) => Raw> = {
+  // 1 → 2: faixas ganham `volume` (padrão 1 = ganho original). Demais campos preservados.
+  1: (raw) => ({
+    ...raw,
+    schemaVersion: 2,
+    tracks: Array.isArray(raw.tracks)
+      ? raw.tracks.map((t) => (isObject(t) && t.volume === undefined ? { ...t, volume: 1 } : t))
+      : raw.tracks,
+  }),
+};
 
 export function migrateRaw(raw: Raw): Result<Raw> {
   let current = raw;
@@ -91,6 +100,7 @@ function normalize(raw: Raw): Project | null {
       order: t.order as number,
       name: t.name as string,
       muted: t.muted as boolean,
+      volume: t.volume as number,
     })),
     clips: (clips as Raw[]).map((c): Clip => ({
       ...c,

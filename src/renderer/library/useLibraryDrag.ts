@@ -2,14 +2,17 @@
  * Arraste da biblioteca para a timeline (D-031): eventos de ponteiro, não o DnD
  * nativo do HTML — permite Esc confiável, o mesmo sistema de coordenadas dos
  * clipes (TimelineApi.hitTest) e testes reais com mouse no Electron.
- * O projeto só muda ao soltar, numa única inserção validada pelo domínio.
+ * O projeto só muda ao soltar, numa única inserção validada pelo domínio. O destino
+ * segue a inserção inteligente (D-054): espaço ocupado → faixa livre ou nova faixa.
  */
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
-import { magnetStart, rangeIsFree } from '../../domain/edit';
+import { magnetStart } from '../../domain/edit';
+import { planPlacement, type Placement } from '../../domain/placement';
 import type { MediaAsset, Project } from '../../domain/project';
 import { snapToFrame } from '../../domain/time';
 import { pxDeltaToTime, type TimelineScale } from '../../domain/timeline-scale';
 import { fileNameOf } from '../../shared/paths';
+import { ghostFor } from '../timeline/Timeline';
 import { DRAG_THRESHOLD_PX, SNAP_PX, type DropGhost, type TimelineApi } from '../timeline/types';
 
 interface LibraryDrag {
@@ -21,6 +24,7 @@ interface LibraryDrag {
   y: number;
   started: boolean;
   ghost: DropGhost | null;
+  placement: Placement | null;
   reason: string | null;
 }
 
@@ -29,7 +33,7 @@ interface Options {
   scale: TimelineScale;
   playheadUs(): number;
   apiRef: RefObject<TimelineApi | null>;
-  onDrop(asset: MediaAsset, trackId: string, startUs: number): void;
+  onDrop(asset: MediaAsset, placement: Placement, startUs: number): void;
   onRejected(reason: string): void;
   onCancelled(): void;
 }
@@ -47,43 +51,42 @@ export function useLibraryDrag(options: Options) {
   };
   const cleanup = useRef<() => void>(() => undefined);
 
-  const propose = (state: LibraryDrag): Pick<LibraryDrag, 'ghost' | 'reason'> => {
+  const propose = (state: LibraryDrag): Pick<LibraryDrag, 'ghost' | 'reason' | 'placement'> => {
     const { project, scale, apiRef, playheadUs } = latest.current;
     const hit = apiRef.current?.hitTest(state.x, state.y);
-    if (!project || !hit) return { ghost: null, reason: null };
-    const track = project.tracks.find((t) => t.id === hit.trackId);
-    if (!track) return { ghost: null, reason: null };
+    if (!project || !hit) return { ghost: null, reason: null, placement: null };
     const { asset } = state;
     const durationUs = asset.durationUs;
-    const startUs =
-      magnetStart(
-        project,
-        track.id,
-        hit.timeUs,
-        durationUs,
-        pxDeltaToTime(SNAP_PX, scale),
-        playheadUs(),
-      ) ?? snapToFrame(hit.timeUs, project.fps);
-    let reason: string | null = null;
-    if (asset.status !== 'ready') reason = 'A mídia está ausente ou inválida.';
-    else if (asset.kind !== track.kind) {
-      reason =
-        asset.kind === 'video'
-          ? `Vídeos só podem ir para faixas de vídeo (não "${track.name}").`
-          : `Áudios só podem ir para faixas de áudio (não "${track.name}").`;
-    } else if (!rangeIsFree(project, track.id, startUs, durationUs)) {
-      reason = `Colide com um clipe em "${track.name}".`;
-    }
-    return {
-      ghost: {
-        trackId: track.id,
-        startUs,
-        durationUs,
-        valid: reason === null,
-        label: fileNameOf(asset.path),
-      },
-      reason,
-    };
+    const magnet =
+      hit.trackId !== null
+        ? magnetStart(
+            project,
+            hit.trackId,
+            hit.timeUs,
+            durationUs,
+            pxDeltaToTime(SNAP_PX, scale),
+            playheadUs(),
+          )
+        : null;
+    const startUs = magnet ?? snapToFrame(hit.timeUs, project.fps);
+    const placement: Placement =
+      asset.status !== 'ready'
+        ? { kind: 'invalid', reason: 'A mídia está ausente ou inválida.' }
+        : planPlacement(project, {
+            mediaKind: asset.kind,
+            startUs,
+            durationUs,
+            desiredTrackId: hit.trackId,
+          });
+    const ghost = ghostFor(
+      project,
+      placement,
+      hit.trackId,
+      startUs,
+      durationUs,
+      fileNameOf(asset.path),
+    );
+    return { ghost, placement, reason: placement.kind === 'invalid' ? placement.reason : null };
   };
 
   const begin = useCallback((e: PointerEvent<HTMLElement>, asset: MediaAsset) => {
@@ -99,6 +102,7 @@ export function useLibraryDrag(options: Options) {
       y: e.clientY,
       started: false,
       ghost: null,
+      placement: null,
       reason: null,
     };
     dragRef.current = initial;
@@ -127,9 +131,10 @@ export function useLibraryDrag(options: Options) {
       setDrag(null); // limpa antes de agir: soltar repetido não insere duas vezes
       if (!state.started) return;
       const final = { ...state, x: ev.clientX, y: ev.clientY };
-      const { ghost, reason } = propose(final);
-      if (ghost && ghost.valid) latest.current.onDrop(state.asset, ghost.trackId, ghost.startUs);
-      else if (reason) latest.current.onRejected(reason);
+      const { ghost, reason, placement } = propose(final);
+      if (ghost && placement && placement.kind !== 'invalid') {
+        latest.current.onDrop(state.asset, placement, ghost.startUs);
+      } else if (reason) latest.current.onRejected(reason);
     };
     const onCancel = () => {
       const had = dragRef.current?.started;
@@ -162,6 +167,7 @@ export function useLibraryDrag(options: Options) {
           y: drag.y,
           label: fileNameOf(drag.asset.path),
           reason: drag.reason,
+          note: drag.ghost?.valid ? (drag.ghost.note ?? null) : null,
           overTimeline: drag.ghost !== null,
         }
       : null,

@@ -23,6 +23,14 @@ Stack web favorece UI da timeline e testes; Electron entrega instalador local; F
 - `src/main/thumbnail-service.ts` (fila FFmpeg, cache, cancelamento) e host `thumb` em `media-protocol.ts`; 6º canal IPC `requestThumbnails`.
 - `src/renderer/timeline/`: `Timeline` (rolagem, coordenadas, arrastes), `TrackRow`, `ClipView` (memo), `ThumbnailStrip`, `TimelineRuler`, `Playhead`; `library/` (`MediaPanel`, `useLibraryDrag`); `thumbnails/thumbnail-store.ts`.
 - `PlaybackController`: troca de camada visível durante a reprodução e um `<audio>` por faixa de áudio (D-027, D-028).
+## Implementação adicional (CARTA 004)
+- Contrato audiovisual em `src/domain/preview.ts` (`resolveAudioSources`, `describeInstant`, `trackGain`), documentado em `docs/14-contrato-audiovisual.md`.
+- `src/domain/edit.ts`: `setClipSpeed`, `setTrackVolume`, `setTrackMuted`; `src/domain/relink.ts`: `checkRelink`, `relinkAsset`.
+- `src/renderer/playback/audio-engine.ts` (grafo Web Audio), `mix.ts` (parâmetros e funções puras), `playback-controller.ts` (vídeo mudo, vozes por faixa, desvio, erros, medidores).
+- UI: `TrackHeader.tsx` (mute, volume, medidor), `components/Meters.tsx` (saída), seletor de velocidade e "Localizar…" na biblioteca.
+- Main: `corsEnabled` no esquema e `Access-Control-Allow-Origin` só para a origem do app; `checkFileAccess` (ausente × sem permissão); `openMedia` com propósito `relink`.
+## Implementação adicional (CARTA 005)
+- Exportação: `src/domain/render-plan.ts` (plano puro), `src/adapters/ffmpeg/render-command.ts` (filtergraph/argumentos), `src/main/export/` (`export-service.ts`, `ffmpeg-tools.ts`), `src/shared/export.ts` (estados), `src/renderer/components/ExportDialog.tsx`. Arquitetura e medições em `docs/15-exportacao-e-renderizacao.md`.
 ## Prévia (estado real)
 Um `<video>` para a faixa de vídeo superior; o controlador consulta `resolvePreview` do domínio a cada seek e, na reprodução, usa o tempo do vídeo dentro de clipes e o relógio de parede em lacunas. Saída de clipe verificada por `requestVideoFrameCallback`. Limitações em D-020 e P-012/P-013.
 ## Comunicação

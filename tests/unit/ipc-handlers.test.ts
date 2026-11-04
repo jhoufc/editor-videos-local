@@ -122,7 +122,7 @@ describe('probeMedia', () => {
 });
 
 describe('saveProject', () => {
-  const project = createProject({ name: 'P', newId: sequentialIds() });
+  const project = createProject({ initialTracks: 'default', name: 'P', newId: sequentialIds() });
 
   it.each([
     [[]],
@@ -186,7 +186,7 @@ describe('saveProject', () => {
 
 describe('openProject', () => {
   it('marca mídias ausentes sem removê-las (RN-002)', async () => {
-    const base = createProject({ name: 'P', newId: sequentialIds() });
+    const base = createProject({ initialTracks: 'default', name: 'P', newId: sequentialIds() });
     const present = videoAsset({
       id: 'aaaaaaaa-0000-4000-8000-00000000000a',
       path: 'C:\\m\\ok.mp4',
@@ -289,6 +289,200 @@ describe('compatibilidade com projetos da CARTA 001 (CA-002-09)', () => {
     ).value;
     const original = JSON.parse(text);
     expect(value.missingAssetIds).toEqual([original.assets[0].id]);
-    expect({ ...value.project, assets: original.assets }).toEqual(original);
+    // Migração 1 → 2 (D-036): só schemaVersion e Track.volume = 1 são acrescentados.
+    const migrated = {
+      ...original,
+      schemaVersion: 2,
+      tracks: original.tracks.map((t: object) => ({ ...t, volume: 1 })),
+    };
+    expect({ ...value.project, assets: original.assets }).toEqual(migrated);
+  });
+});
+
+describe('openMedia com propósito e diagnóstico de acesso (CARTA 004)', () => {
+  it('aceita só "import" ou "relink" e repassa ao diálogo', async () => {
+    const deps = fakeDeps();
+    const handlers = createHandlers(deps);
+    expect((await handlers[IPC_CHANNELS.openMedia]('relink')).ok).toBe(true);
+    expect(deps.showOpenMediaDialog).toHaveBeenLastCalledWith('relink');
+    expect(await handlers[IPC_CHANNELS.openMedia]('C:\\x.mp4')).toMatchObject({
+      error: { code: 'IPC_BAD_ARGS' },
+    });
+    expect(await handlers[IPC_CHANNELS.openMedia]('import', 'extra')).toMatchObject({
+      error: { code: 'IPC_BAD_ARGS' },
+    });
+  });
+
+  it('resolveMediaUrl distingue ausente de sem permissão', async () => {
+    let state: 'ok' | 'missing' | 'permission' = 'permission';
+    const handlers = createHandlers(fakeDeps({ checkFileAccess: async () => state }));
+    await handlers[IPC_CHANNELS.openMedia]();
+    expect(await handlers[IPC_CHANNELS.resolveMediaUrl](MEDIA)).toMatchObject({
+      error: { code: 'MEDIA_PERMISSION' },
+    });
+    state = 'missing';
+    expect(await handlers[IPC_CHANNELS.resolveMediaUrl](MEDIA)).toMatchObject({
+      error: { code: 'MEDIA_MISSING' },
+    });
+    state = 'ok';
+    expect((await handlers[IPC_CHANNELS.resolveMediaUrl](MEDIA)).ok).toBe(true);
+  });
+});
+
+describe('canais de exportação (CA-005-22)', () => {
+  const statusIdle = {
+    jobId: 0,
+    state: 'idle',
+    percent: null,
+    renderedUs: 0,
+    totalUs: 0,
+    message: null,
+    outputName: null,
+  } as const;
+  const exporter = () => ({
+    start: vi.fn(async (r: { destination: string }) => ok({ outputPath: r.destination })),
+    cancel: vi.fn(() => true),
+    getStatus: vi.fn(() => statusIdle),
+  });
+
+  it('destino só vem do diálogo nativo no main; renderer não envia caminho', async () => {
+    const ex = exporter();
+    const handlers = createHandlers(
+      fakeDeps({
+        exporter: ex,
+        showExportDialog: vi.fn(async () => 'C:\\saida\\filme'),
+        fileExists: async () => false,
+      }),
+    );
+    const project = createProject({ initialTracks: 'default', name: 'P', newId: sequentialIds() });
+    expect(
+      await handlers[IPC_CHANNELS.exportStart]({ project, replaceExisting: false }),
+    ).toMatchObject({
+      error: { code: 'EXPORT_NO_DESTINATION' },
+    });
+    expect(await handlers[IPC_CHANNELS.exportChooseDestination]('Meu: filme?')).toEqual(
+      ok({ fileName: 'filme.mp4', exists: false }),
+    );
+    for (const bad of [
+      [],
+      [{ project }],
+      [{ project, replaceExisting: 'sim' }],
+      [{ project, replaceExisting: false, destination: 'C:\\Windows\\x.mp4' }],
+      [{ project, replaceExisting: false, args: ['-y'] }],
+    ]) {
+      expect(await handlers[IPC_CHANNELS.exportStart](...bad)).toMatchObject({
+        error: { code: 'IPC_BAD_ARGS' },
+      });
+    }
+    expect(ex.start).not.toHaveBeenCalled();
+    expect(await handlers[IPC_CHANNELS.exportStart]({ project, replaceExisting: false })).toEqual(
+      ok({ outputName: 'filme.mp4' }),
+    );
+    expect(ex.start).toHaveBeenCalledWith(
+      expect.objectContaining({ destination: 'C:\\saida\\filme.mp4' }),
+    );
+  });
+
+  it('arquivo do projeto aberto é protegido; reveal só do último exportado', async () => {
+    const ex = exporter();
+    const reveal = vi.fn();
+    const deps = fakeDeps({
+      exporter: ex,
+      showExportDialog: async () => 'C:\\saida\\x.mp4',
+      revealFile: reveal,
+      showSaveProjectDialog: async () => 'C:\\proj\\meu',
+    });
+    const handlers = createHandlers(deps);
+    const project = createProject({ initialTracks: 'default', name: 'P', newId: sequentialIds() });
+    await handlers[IPC_CHANNELS.saveProject]({ project, saveAs: false });
+    expect(await handlers[IPC_CHANNELS.exportReveal]()).toEqual(ok(false));
+    await handlers[IPC_CHANNELS.exportChooseDestination]('x');
+    await handlers[IPC_CHANNELS.exportStart]({ project, replaceExisting: true });
+    expect(ex.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        protectedPaths: ['C:\\proj\\meu.clarocut'],
+        replaceExisting: true,
+      }),
+    );
+    expect(await handlers[IPC_CHANNELS.exportReveal]()).toEqual(ok(true));
+    expect(reveal).toHaveBeenCalledWith('C:\\saida\\x.mp4');
+    expect(await handlers[IPC_CHANNELS.exportCancel]('x')).toMatchObject({
+      error: { code: 'IPC_BAD_ARGS' },
+    });
+    expect(await handlers[IPC_CHANNELS.exportCancel]()).toEqual(ok(true));
+    expect(await handlers[IPC_CHANNELS.exportChooseDestination]('x'.repeat(300))).toMatchObject({
+      error: { code: 'IPC_BAD_ARGS' },
+    });
+  });
+});
+
+describe('arraste externo e recentes (CA-0051-11/12/18)', () => {
+  it('importDropped revalida caminhos: extensão, pasta, limite; concede e sonda válidos', async () => {
+    const deps = fakeDeps({ isRegularFile: async (p) => !p.endsWith('pasta.mp4') });
+    const handlers = createHandlers(deps);
+    for (const bad of [
+      [],
+      [[]],
+      ['C:\\x.mp4'],
+      [['relativo.mp4']],
+      [Array(21).fill('C:\\a.mp4')],
+    ]) {
+      expect(await handlers[IPC_CHANNELS.importDropped](...bad)).toMatchObject({
+        error: { code: 'IPC_BAD_ARGS' },
+      });
+    }
+    const r = await handlers[IPC_CHANNELS.importDropped]([
+      'C:\\v\\ok.mp4',
+      'C:\\v\\nota.txt',
+      'C:\\v\\pasta.mp4',
+    ]);
+    expect(r).toMatchObject({
+      ok: true,
+      value: [
+        { fileName: 'ok.mp4', path: 'C:\\v\\ok.mp4' },
+        { fileName: 'nota.txt', error: 'formato não suportado' },
+        { fileName: 'pasta.mp4', error: expect.stringContaining('pastas') },
+      ],
+    });
+    expect(deps.probe).toHaveBeenCalledTimes(1);
+    // Só o arquivo válido passa a ter acesso para prévia.
+    expect((await handlers[IPC_CHANNELS.resolveMediaUrl]('C:\\v\\ok.mp4')).ok).toBe(true);
+    expect(await handlers[IPC_CHANNELS.resolveMediaUrl]('C:\\v\\nota.txt')).toMatchObject({
+      error: { code: 'MEDIA_NOT_GRANTED' },
+    });
+  });
+
+  it('recentes: abre por ID opaco, trata arquivo sumido e não aceita caminhos', async () => {
+    const saved = serializeProject(
+      createProject({ initialTracks: 'default', name: 'R', newId: sequentialIds() }),
+    );
+    let exists = true;
+    const recents = {
+      list: vi.fn(async () => []),
+      touch: vi.fn(async () => undefined),
+      pathFor: vi.fn(async (id: string) =>
+        id === 'a'.repeat(24) ? 'C:\\proj\\r.clarocut' : undefined,
+      ),
+      remove: vi.fn(async () => true),
+    };
+    const handlers = createHandlers(
+      fakeDeps({ recents, readTextFile: async () => saved, isRegularFile: async () => exists }),
+    );
+    expect(await handlers[IPC_CHANNELS.recentOpen]('C:\\proj\\r.clarocut')).toMatchObject({
+      error: { code: 'IPC_BAD_ARGS' },
+    });
+    expect(await handlers[IPC_CHANNELS.recentOpen]('b'.repeat(24))).toMatchObject({
+      error: { code: 'RECENT_NOT_FOUND' },
+    });
+    expect((await handlers[IPC_CHANNELS.recentOpen]('a'.repeat(24))).ok).toBe(true);
+    expect(recents.touch).toHaveBeenCalledWith('C:\\proj\\r.clarocut', 'R');
+    exists = false;
+    expect(await handlers[IPC_CHANNELS.recentOpen]('a'.repeat(24))).toMatchObject({
+      error: { code: 'RECENT_MISSING' },
+    });
+    expect(await handlers[IPC_CHANNELS.recentRemove]('x')).toMatchObject({
+      error: { code: 'IPC_BAD_ARGS' },
+    });
+    expect(await handlers[IPC_CHANNELS.recentRemove]('a'.repeat(24))).toEqual(ok(true));
   });
 });

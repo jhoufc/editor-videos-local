@@ -19,6 +19,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { newProjectWithTracks } from './helpers';
 import { centerColor, dominant } from '../pixels';
 
 const require = createRequire(import.meta.url);
@@ -89,6 +90,10 @@ test.beforeAll(async () => {
     executablePath: require('electron') as unknown as string,
     args: ['.'],
     cwd: path.resolve(import.meta.dirname, '..', '..'),
+    env: {
+      ...process.env,
+      CLARO_USER_DATA_DIR: await mkdtemp(path.join(tmpdir(), 'claro-userdata-')),
+    },
   });
   await app.evaluate(
     ({ dialog }, paths) => {
@@ -182,7 +187,7 @@ test('arrastar, miniaturas, multifaixa, composição, áudio, histórico e persi
   const hashes = [await sha256(red), await sha256(blue), await sha256(tone)];
 
   // Faixas padrão com tipos e ordem visual.
-  await page.getByRole('button', { name: 'Novo projeto' }).click();
+  await newProjectWithTracks(page);
   await expect(page.locator('.track-row .track-name')).toHaveText([
     'Vídeo 2',
     'Vídeo 1',
@@ -280,18 +285,19 @@ test('arrastar, miniaturas, multifaixa, composição, áudio, histórico e persi
   await page.keyboard.press('Control+y');
   await expect(moved).toHaveAttribute('data-track-id', V2!);
 
-  // Colisão: arrastar o azul para baixo sobre o vermelho em Vídeo 1 é rejeitado.
+  // Colisão (CARTA 005.1, D-054): Vídeo 1 está ocupado ali; a faixa compatível livre mais
+  // próxima é a própria Vídeo 2 → o azul permanece onde estava (nada é sobrescrito).
   const blueClip = clipsIn('Vídeo 2').first();
   const blueId = await blueClip.getAttribute('data-clip-id');
   await dragBy(blueClip, 0, v1Box.y - v2Box.y);
   await expect(page.locator(`[data-clip-id="${blueId}"]`)).toHaveAttribute('data-track-id', V2!);
-  await expect(notice()).toContainText('sobreposto');
+  await expect(page.getByTestId('clip')).toHaveCount(3);
 
   // CA-003-11: trilha de áudio em Áudio 1 (0–3 s) tocada em sincronia.
   await dragAsset('trilha', 'Áudio 1', 0);
   await expect(clipsIn('Áudio 1')).toHaveCount(1);
   await expect(clipsIn('Áudio 1').first()).toHaveClass(/audio/);
-  await expect(page.locator('audio')).toHaveCount(2); // um elemento por faixa de áudio
+  await expect(page.locator('audio')).toHaveCount(4); // uma voz por faixa (CARTA 004, D-035)
   await seek(0.2);
   await page.getByTestId('play-toggle').click();
   await page.waitForTimeout(1300);
@@ -335,7 +341,7 @@ test('arrastar, miniaturas, multifaixa, composição, áudio, histórico e persi
   await page.getByRole('button', { name: 'Salvar', exact: true }).click();
   await expect(notice()).toContainText('Projeto salvo');
   const saved = JSON.parse(await readFile(projectFile, 'utf8'));
-  expect(saved.schemaVersion).toBe(1);
+  expect(saved.schemaVersion).toBe(2);
   expect(
     saved.tracks.map((t: { name: string; kind: string; order: number }) => [
       t.name,

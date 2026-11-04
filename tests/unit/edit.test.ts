@@ -27,7 +27,7 @@ const ASSET = videoAsset(); // 10 s
 /** Projeto com um clipe de 10 s em 0 s (id CLIP). */
 function base(): { project: Project; trackId: string; clipId: string; ids: () => string } {
   const ids = sequentialIds();
-  let project = createProject({ name: 'Edição', newId: ids });
+  let project = createProject({ initialTracks: 'default', name: 'Edição', newId: ids });
   const added = addAsset(project, ASSET);
   if (!added.ok) throw new Error(added.error.message);
   const trackId = added.value.tracks[0]!.id;

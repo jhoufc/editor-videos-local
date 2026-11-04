@@ -1,11 +1,18 @@
 import { fail, ok, type Result } from '../shared/result';
 import { isMicroseconds, type Microseconds } from './time';
 
-export const CURRENT_SCHEMA_VERSION = 1;
+/** 2 = Track.volume (CARTA 004, D-036); migração 1→2 em serialization.ts. */
+export const CURRENT_SCHEMA_VERSION = 2;
 export const PROJECT_WIDTH = 1920;
 export const PROJECT_HEIGHT = 1080;
 export const MIN_SPEED = 0.5;
 export const MAX_SPEED = 2;
+/** Presets oferecidos na interface (o domínio aceita qualquer valor no intervalo). */
+export const SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+/** Ganho linear da faixa: 0 = silêncio, 1 = original (padrão), 2 = +6 dB. */
+export const MIN_VOLUME = 0;
+export const MAX_VOLUME = 2;
+export const DEFAULT_VOLUME = 1;
 
 export interface Rational {
   num: number;
@@ -36,6 +43,8 @@ export interface Track {
   order: number;
   name: string;
   muted: boolean;
+  /** Ganho linear do áudio da faixa (vídeo ou áudio), 0–2. */
+  volume: number;
 }
 
 export interface Clip {
@@ -69,6 +78,15 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const isUuid = (value: unknown): value is string =>
   typeof value === 'string' && UUID_RE.test(value);
 
+export function isValidVolume(volume: unknown): volume is number {
+  return (
+    typeof volume === 'number' &&
+    Number.isFinite(volume) &&
+    volume >= MIN_VOLUME &&
+    volume <= MAX_VOLUME
+  );
+}
+
 export function isValidSpeed(speed: unknown): speed is number {
   return (
     typeof speed === 'number' && Number.isFinite(speed) && speed >= MIN_SPEED && speed <= MAX_SPEED
@@ -90,6 +108,11 @@ export interface CreateProjectOptions {
   name: string;
   now?: Date;
   newId?: IdFactory;
+  /**
+   * 'none' (padrão desde a CARTA 005.1, D-053): projeto novo sem faixas; a primeira
+   * mídia solta cria a faixa. 'default': Vídeo 1/2 + Áudio 1/2 (comportamento anterior).
+   */
+  initialTracks?: 'none' | 'default';
 }
 
 /**
@@ -117,6 +140,7 @@ export function ensureDefaultTracks(project: Project, newId: IdFactory = randomI
         order: nextOrder++,
         name: `${TRACK_LABEL[kind]} ${count}`,
         muted: false,
+        volume: DEFAULT_VOLUME,
       });
     }
   }
@@ -133,30 +157,29 @@ export function tracksForDisplay(project: Project): Track[] {
   return [...video, ...audio];
 }
 
-/** Cria projeto 1920x1080, 30 fps, com as faixas padrão (Vídeo 1/2, Áudio 1/2). */
+/** Cria projeto 1920x1080, 30 fps; sem faixas por padrão (ver `initialTracks`). */
 export function createProject({
   name,
   now = new Date(),
   newId = randomId,
+  initialTracks = 'none',
 }: CreateProjectOptions): Project {
   const id = newId();
   const timestamp = now.toISOString();
-  return ensureDefaultTracks(
-    {
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      id,
-      name: name.trim() || 'Projeto sem título',
-      width: PROJECT_WIDTH,
-      height: PROJECT_HEIGHT,
-      fps: { num: 30, den: 1 },
-      createdAt: timestamp,
-      updatedAt: timestamp,
-      assets: [],
-      tracks: [],
-      clips: [],
-    },
-    newId,
-  );
+  const base: Project = {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    id,
+    name: name.trim() || 'Projeto sem título',
+    width: PROJECT_WIDTH,
+    height: PROJECT_HEIGHT,
+    fps: { num: 30, den: 1 },
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    assets: [],
+    tracks: [],
+    clips: [],
+  };
+  return initialTracks === 'default' ? ensureDefaultTracks(base, newId) : base;
 }
 
 export function addAsset(project: Project, asset: MediaAsset): Result<Project> {
@@ -313,6 +336,7 @@ export function validateProject(project: Project): string[] {
     orders.add(track.order);
     if (typeof track.name !== 'string') issues.push('Nome de faixa inválido.');
     if (typeof track.muted !== 'boolean') issues.push('Indicador de mudo inválido.');
+    if (!isValidVolume(track.volume)) issues.push('Volume de faixa inválido (0 a 2).');
     tracks.set(track.id, track);
   }
 

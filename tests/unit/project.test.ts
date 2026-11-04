@@ -13,7 +13,12 @@ const CLIP_ID = 'cccccccc-0000-4000-8000-000000000001';
 const NOW = new Date('2026-11-03T12:00:00.000Z');
 
 function projectWithAsset(overrides = {}): Project {
-  const project = createProject({ name: 'Teste', now: NOW, newId: sequentialIds() });
+  const project = createProject({
+    initialTracks: 'default',
+    name: 'Teste',
+    now: NOW,
+    newId: sequentialIds(),
+  });
   const added = addAsset(project, videoAsset(overrides));
   if (!added.ok) throw new Error(added.error.message);
   return added.value;
@@ -21,9 +26,14 @@ function projectWithAsset(overrides = {}): Project {
 
 describe('createProject', () => {
   it('cria projeto 1920x1080 com as faixas padrão válidas (D-025)', () => {
-    const project = createProject({ name: '  Meu vídeo ', now: NOW, newId: sequentialIds() });
+    const project = createProject({
+      initialTracks: 'default',
+      name: '  Meu vídeo ',
+      now: NOW,
+      newId: sequentialIds(),
+    });
     expect(project).toMatchObject({
-      schemaVersion: 1,
+      schemaVersion: 2,
       name: 'Meu vídeo',
       width: 1920,
       height: 1080,
@@ -40,7 +50,9 @@ describe('createProject', () => {
   });
 
   it('usa nome padrão quando vazio', () => {
-    expect(createProject({ name: '   ' }).name).toBe('Projeto sem título');
+    expect(createProject({ initialTracks: 'default', name: '   ' }).name).toBe(
+      'Projeto sem título',
+    );
   });
 });
 

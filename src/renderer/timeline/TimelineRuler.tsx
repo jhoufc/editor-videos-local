@@ -7,6 +7,8 @@ interface TimelineRulerProps {
   contentUs: number;
   rulerRef: RefObject<HTMLDivElement | null>;
   onSeekPointer(e: PointerEvent<HTMLDivElement>, phase: 'down' | 'move'): void;
+  /** Posição do ponteiro sobre a régua (null ao sair) — só para a prévia de hover. */
+  onHover(clientX: number | null): void;
 }
 
 function formatRulerLabel(us: number, stepUs: number): string {
@@ -23,6 +25,7 @@ export const TimelineRuler = memo(function TimelineRuler({
   contentUs,
   rulerRef,
   onSeekPointer,
+  onHover,
 }: TimelineRulerProps) {
   const step = rulerStepUs(scale);
   const ticks: number[] = [];
@@ -34,7 +37,11 @@ export const TimelineRuler = memo(function TimelineRuler({
       data-testid="ruler"
       aria-label="Régua temporal: clique ou arraste para posicionar o playhead"
       onPointerDown={(e) => onSeekPointer(e, 'down')}
-      onPointerMove={(e) => onSeekPointer(e, 'move')}
+      onPointerMove={(e) => {
+        onSeekPointer(e, 'move');
+        onHover(e.clientX);
+      }}
+      onPointerLeave={() => onHover(null)}
     >
       {ticks.map((t) => (
         <div key={t} className="tick" style={{ left: `${timeToPx(t, scale)}px` }}>

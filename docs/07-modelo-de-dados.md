@@ -16,6 +16,10 @@ Projeto JSON com versão de schema e escrita temporária + rename atômico quand
 `schemaVersion` permanece 1: dividir/aparar/mover só alteram `timelineStartUs`, `sourceInUs`, `sourceOutUs` e criam/removem Clips. Campos desconhecidos são preservados (D-016). Histórico de desfazer e posição do playhead não são persistidos; ao abrir, o playhead volta a 0.
 ## Estado do schema (CARTA 003)
 Sem mudança de formato: `schemaVersion` 1 já guardava várias faixas (`tracks[]` com `kind`, `order`, `name`, `muted`) e clipes com `trackId`. Faixas padrão ausentes são acrescentadas ao abrir (D-025). Miniaturas e URLs `claro-media://` nunca são gravadas no projeto.
+## Estado do schema (CARTA 004)
+`schemaVersion` = 2. Mudança: `Track.volume` (número 0–2, padrão 1). Migração 1→2 automática ao abrir (acrescenta `volume: 1`, preserva campos desconhecidos); projetos salvos passam a ser schema 2 e versões anteriores do app os recusam como "versão mais nova". `Clip.speed` já existia (0,5–2).
+## Estado do schema (CARTA 005)
+Sem mudança: a exportação lê o schema 2 como está. `ExportJob` continua só em memória (estado do serviço na sessão); nenhum dado de exportação é gravado no projeto.
 ## Índices
 Em memória: Map por id; arrays por track ordenados por timelineStartUs. Sem banco SQL ou índices em disco.
 ## Privacidade

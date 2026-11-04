@@ -16,7 +16,10 @@ const MAX_CACHE_ENTRIES = 3000;
 
 export class ThumbnailStore {
   private readonly entries = new Map<string, Entry>();
-  private readonly wanted = new Map<string, { path: string; times: Set<number> }>();
+  private readonly wanted = new Map<
+    string,
+    { assetId: string; path: string; times: Set<number> }
+  >();
   private readonly listeners = new Set<Listener>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private ticket = 0;
@@ -32,24 +35,30 @@ export class ThumbnailStore {
   getVersion = (): number => this.version;
   getLastError = (): string | null => this.lastError;
 
-  private static key(assetId: string, timeUs: number) {
-    return `${assetId}|${timeUs}`;
+  /** Chave inclui o caminho: religar a mídia (D-038) invalida as miniaturas antigas. */
+  private static key(assetId: string, path: string, timeUs: number) {
+    return `${assetId}|${path}|${timeUs}`;
   }
 
-  get(assetId: string, timeUs: number): Entry | undefined {
-    return this.entries.get(ThumbnailStore.key(assetId, timeUs));
+  get(assetId: string, path: string, timeUs: number): Entry | undefined {
+    return this.entries.get(ThumbnailStore.key(assetId, path, timeUs));
   }
 
   /** Pede os instantes ainda desconhecidos; já prontos/pendentes/erro são ignorados. */
   want(asset: MediaAsset, timesUs: number[]): void {
     let added = false;
     for (const t of timesUs) {
-      const key = ThumbnailStore.key(asset.id, t);
+      const key = ThumbnailStore.key(asset.id, asset.path, t);
       if (this.entries.has(key)) continue;
       this.entries.set(key, 'pending');
-      const bucket = this.wanted.get(asset.id) ?? { path: asset.path, times: new Set<number>() };
+      const bucketKey = `${asset.id}|${asset.path}`;
+      const bucket = this.wanted.get(bucketKey) ?? {
+        assetId: asset.id,
+        path: asset.path,
+        times: new Set<number>(),
+      };
       bucket.times.add(t);
-      this.wanted.set(asset.id, bucket);
+      this.wanted.set(bucketKey, bucket);
       added = true;
     }
     if (added && this.timer === null) {
@@ -69,7 +78,7 @@ export class ThumbnailStore {
     if (batch.length === 0) return;
     const ticket = ++this.ticket;
     const calls: Promise<void>[] = [];
-    for (const [assetId, { path, times }] of batch) {
+    for (const [, { assetId, path, times }] of batch) {
       const all = [...times];
       for (let i = 0; i < all.length; i += THUMB_MAX_TIMES_PER_REQUEST) {
         const chunk = all.slice(i, i + THUMB_MAX_TIMES_PER_REQUEST);
@@ -90,11 +99,11 @@ export class ThumbnailStore {
     }
     if (!result.ok) {
       this.lastError = result.error.message;
-      for (const t of timesUs) this.entries.set(ThumbnailStore.key(assetId, t), 'error');
+      for (const t of timesUs) this.entries.set(ThumbnailStore.key(assetId, path, t), 'error');
       return;
     }
     for (const item of result.value.items) {
-      const key = ThumbnailStore.key(assetId, item.timeUs);
+      const key = ThumbnailStore.key(assetId, path, item.timeUs);
       if (item.status === 'ok' && item.url) this.entries.set(key, { url: item.url });
       else if (item.status === 'cancelled')
         this.entries.delete(key); // será pedido de novo se visível
