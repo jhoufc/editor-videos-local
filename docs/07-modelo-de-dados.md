@@ -1,0 +1,26 @@
+# Modelo de dados
+Unidades temporais: microssegundos inteiros; identificadores UUID; timestamps UTC ISO 8601.
+| Entidade | Campos e tipos | Relações |
+|---|---|---|
+| Project | id:UUID, schemaVersion:int, name:string, width:1920, height:1080, fps:racional, createdAt, updatedAt | 1:N MediaAsset, 1:N Track |
+| MediaAsset | id:UUID, path:string, kind:video/audio, durationUs:int, width?:int, height?:int, fps?:racional, audio:boolean, status | 1:N Clip |
+| Track | id:UUID, projectId:UUID, kind:video/audio, order:int, name:string, muted:boolean | 1:N Clip |
+| Clip | id:UUID, trackId:UUID, assetId:UUID, timelineStartUs:int, sourceInUs:int, sourceOutUs:int, speed:number | 1 MediaAsset e 1 Track |
+| ExportJob | id:UUID, projectId:UUID, outputPath:string, state:enum, progress:0..100, errorCode?:string | Histórico apenas da sessão no MVP |
+## Estados e restrições
+MediaAsset status = pronta/ausente/inválida. Clip válido exige asset presente, faixa compatível, tempo não negativo, recorte válido, speed finita entre 0,5 e 2.
+Track.order único no projeto; não sobrepor clipes dentro da mesma faixa no MVP.
+## Persistência
+Projeto JSON com versão de schema e escrita temporária + rename atômico quando suportado. Caminhos da mídia podem ser absolutos com aviso de portabilidade; nunca embutir mídia no JSON.
+## Estado do schema (CARTA 002)
+`schemaVersion` permanece 1: dividir/aparar/mover só alteram `timelineStartUs`, `sourceInUs`, `sourceOutUs` e criam/removem Clips. Campos desconhecidos são preservados (D-016). Histórico de desfazer e posição do playhead não são persistidos; ao abrir, o playhead volta a 0.
+## Estado do schema (CARTA 003)
+Sem mudança de formato: `schemaVersion` 1 já guardava várias faixas (`tracks[]` com `kind`, `order`, `name`, `muted`) e clipes com `trackId`. Faixas padrão ausentes são acrescentadas ao abrir (D-025). Miniaturas e URLs `claro-media://` nunca são gravadas no projeto.
+## Índices
+Em memória: Map por id; arrays por track ordenados por timelineStartUs. Sem banco SQL ou índices em disco.
+## Privacidade
+Caminhos locais potencialmente pessoais: não telemetrar nem enviar; logs sem paths completos.
+## Exclusão e auditoria
+Excluir clip/track é reversível via histórico de comandos da sessão, sem remover mídia original; após fechar, não há auditoria persistente no MVP. Descartar projeto não exclui originais.
+## Isolamento
+Não há organizações ou multiusuários; SO controla acesso a arquivos locais.
