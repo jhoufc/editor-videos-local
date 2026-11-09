@@ -3,12 +3,20 @@ import type { TrackKind } from '../../domain/project';
 import type { Microseconds } from '../../domain/time';
 
 /** Dimensões fixas da timeline (px). */
-export const HEADER_PX = 176;
+export const HEADER_PX = 196;
 export const RULER_PX = 26;
-export const TRACK_PX = 64;
 export const THUMB_DISPLAY_PX = 34;
+/** Folga vertical do clipe dentro da faixa. */
+const CLIP_INSET_PX = 8;
 export const SNAP_PX = 8;
 export const DRAG_THRESHOLD_PX = 3;
+
+/**
+ * Faixa mais alta usa ladrilhos mais largos (múltiplos da grade base) em vez de esticar a
+ * imagem: mantém a proporção e reaproveita miniaturas já extraídas (T9).
+ */
+export const thumbStrideFor = (trackHeightPx: number) =>
+  Math.max(1, Math.floor((trackHeightPx - CLIP_INSET_PX) / THUMB_DISPLAY_PX));
 
 /** Destino mostrado antes de soltar (arraste de clipe ou da biblioteca). */
 export interface DropGhost {

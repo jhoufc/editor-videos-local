@@ -12,8 +12,16 @@ import {
   undo,
   type History,
 } from '../../domain/history';
+import { emptyRegionAt, isGap, type TimelineGap } from '../../domain/gaps';
 import type { Project } from '../../domain/project';
+import { reconcileCaptions } from '../../domain/speech-ops';
 import type { Result } from '../../shared/result';
+
+/** Lacuna selecionada: um ponto dela, pois a lacuna é derivada dos clipes (D-062). */
+export interface GapSelection {
+  trackId: string;
+  atUs: number;
+}
 
 export interface EditorDocument {
   history: History<Project>;
@@ -21,6 +29,10 @@ export interface EditorDocument {
   saved: Project;
   fileName: string | null;
   selectedClipId: string | null;
+  /** Mutuamente exclusiva com `selectedClipId`. */
+  selectedGap: GapSelection | null;
+  /** Exclusiva com clipe e lacuna: o monitor edita um alvo por vez (T16). */
+  selectedCaptionId: string | null;
 }
 
 export type EditorState = EditorDocument | null;
@@ -32,7 +44,9 @@ export type EditorAction =
   | { type: 'undo' }
   | { type: 'redo' }
   | { type: 'saved'; project: Project; fileName: string }
-  | { type: 'select'; clipId: string | null };
+  | { type: 'select'; clipId: string | null }
+  | { type: 'selectGap'; gap: GapSelection }
+  | { type: 'selectCaption'; captionId: string };
 
 export function editorReducer(state: EditorState, action: EditorAction): EditorState {
   if (action.type === 'load') {
@@ -41,6 +55,8 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       saved: action.project,
       fileName: action.fileName,
       selectedClipId: null,
+      selectedGap: null,
+      selectedCaptionId: null,
     };
   }
   if (!state) return state;
@@ -50,13 +66,15 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
     case 'apply':
       return {
         ...state,
-        history: commit(state.history, action.project),
+        // Ponto único: toda edição mantém as legendas ligadas em sincronia com os clipes.
+        history: commit(state.history, reconcileCaptions(state.history.present, action.project)),
         selectedClipId: action.select === undefined ? state.selectedClipId : action.select,
+        selectedGap: null,
       };
     case 'undo':
-      return { ...state, history: undo(state.history) };
+      return { ...state, history: undo(state.history), selectedGap: null };
     case 'redo':
-      return { ...state, history: redo(state.history) };
+      return { ...state, history: redo(state.history), selectedGap: null };
     case 'saved':
       // Salvar só atualiza metadados (updatedAt); não é uma edição desfazível.
       return {
@@ -66,7 +84,21 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
         fileName: action.fileName,
       };
     case 'select':
-      return { ...state, selectedClipId: action.clipId };
+      return {
+        ...state,
+        selectedClipId: action.clipId,
+        selectedGap: null,
+        selectedCaptionId: null,
+      };
+    case 'selectGap':
+      return { ...state, selectedClipId: null, selectedGap: action.gap, selectedCaptionId: null };
+    case 'selectCaption':
+      return {
+        ...state,
+        selectedClipId: null,
+        selectedGap: null,
+        selectedCaptionId: action.captionId,
+      };
   }
 }
 
@@ -79,6 +111,20 @@ export const isDirty = (state: EditorDocument) => state.history.present !== stat
 export function selectedClip(state: EditorDocument) {
   const id = state.selectedClipId;
   return id ? state.history.present.clips.find((c) => c.id === id) : undefined;
+}
+
+/** Legenda selecionada, se ainda existir (desfazer pode removê-la). */
+export function selectedCaption(state: EditorDocument) {
+  const id = state.selectedCaptionId;
+  return id ? state.history.present.captions.find((c) => c.id === id) : undefined;
+}
+
+/** Lacuna selecionada, se ainda existir no projeto atual. */
+export function selectedGap(state: EditorDocument): TimelineGap | null {
+  const gap = state.selectedGap;
+  if (!gap) return null;
+  const region = emptyRegionAt(state.history.present, gap.trackId, gap.atUs);
+  return isGap(region) ? region : null;
 }
 
 export const undoAvailable = (state: EditorDocument) => canUndo(state.history);

@@ -17,6 +17,11 @@ import {
   type SaveProjectResult,
 } from '../shared/ipc';
 import type { ExportDestination, ExportStatus } from '../shared/export';
+import { isMatteResultId, type ClipMatte } from '../domain/matte';
+import type { MatteEnvironment, MatteStatus } from '../shared/matte';
+import type { Transcript } from '../domain/speech';
+import { buildTranscriptJson } from '../domain/speech-ops';
+import type { TranscriptionEnvironment } from '../shared/transcription';
 import { fail, ok, type Result } from '../shared/result';
 import { hasExtension, isSafeAbsolutePath, pathKey, type FileAccess } from './files';
 import { log } from './logger';
@@ -68,6 +73,27 @@ export interface HandlerDeps {
   thumbnails?: {
     request(input: string, timesUs: number[], ticket: number): Promise<Result<ThumbItem[]>>;
   };
+  /** Remoção de fundo (CARTA 006). */
+  matting?: {
+    environment(): Promise<MatteEnvironment>;
+    installModel(source: string): Promise<Result<boolean>>;
+    start(request: { project: unknown; clipId: string }): Promise<Result<ClipMatte>>;
+    cancel(): boolean;
+    resolve(resultId: string, assetPath: string): Promise<Result<string>>;
+    getStatus(): MatteStatus;
+  };
+  showOpenModelDialog?(): Promise<string | null>;
+  /** Transcrição (CARTA 007). */
+  transcriber?: {
+    environment(): Promise<TranscriptionEnvironment>;
+    start(request: {
+      project: unknown;
+      clipId: string;
+      language: string;
+    }): Promise<Result<Transcript>>;
+    cancel(): boolean;
+  };
+  showExportJsonDialog?(suggestedName: string): Promise<string | null>;
 }
 
 const MAX_MEDIA_TIME_US = 24 * 3600 * 1_000_000;
@@ -392,7 +418,141 @@ export function createHandlers(deps: HandlerDeps): HandlerMap {
     return ok(true);
   };
 
+  const matteUnavailable = () => fail('MATTE_UNAVAILABLE', 'Remoção de fundo indisponível.');
+
+  const matteEnvironment = async (...args: unknown[]): Promise<Result<MatteEnvironment>> => {
+    if (args.length !== 0) return fail('IPC_BAD_ARGS', 'Argumentos inesperados.');
+    return deps.matting ? ok(await deps.matting.environment()) : matteUnavailable();
+  };
+
+  const matteLocateModel = async (...args: unknown[]): Promise<Result<boolean | null>> => {
+    if (args.length !== 0) return fail('IPC_BAD_ARGS', 'Argumentos inesperados.');
+    if (!deps.matting || !deps.showOpenModelDialog) return matteUnavailable();
+    const chosen = await deps.showOpenModelDialog();
+    return chosen ? deps.matting.installModel(chosen) : ok(null);
+  };
+
+  const matteStart = async (...args: unknown[]): Promise<Result<ClipMatte>> => {
+    const [request] = args;
+    if (
+      args.length !== 1 ||
+      !isPlainObject(request) ||
+      Object.keys(request).sort().join() !== 'clipId,project' ||
+      typeof request.clipId !== 'string'
+    ) {
+      return fail('IPC_BAD_ARGS', 'Pedido de remoção de fundo inválido.');
+    }
+    if (!deps.matting) return matteUnavailable();
+    return deps.matting.start({ project: request.project, clipId: request.clipId });
+  };
+
+  const matteCancel = async (...args: unknown[]): Promise<Result<boolean>> => {
+    if (args.length !== 0) return fail('IPC_BAD_ARGS', 'Argumentos inesperados.');
+    return ok(deps.matting?.cancel() ?? false);
+  };
+
+  const matteUrl = async (...args: unknown[]): Promise<Result<ResolveMediaUrlResult>> => {
+    const [request] = args;
+    if (
+      args.length !== 1 ||
+      !isPlainObject(request) ||
+      Object.keys(request).sort().join() !== 'assetPath,resultId' ||
+      !isMatteResultId(request.resultId) ||
+      !isSafeAbsolutePath(request.assetPath)
+    ) {
+      return fail('IPC_BAD_ARGS', 'Pedido de resultado inválido.');
+    }
+    if (!deps.matting) return matteUnavailable();
+    if (!grants.has(request.assetPath)) {
+      return fail('MEDIA_NOT_AUTHORIZED', 'Mídia não autorizada.');
+    }
+    const resolved = await deps.matting.resolve(request.resultId, request.assetPath);
+    if (!resolved.ok) return resolved;
+    return ok({ url: mediaUrlForToken(grants.grant(resolved.value)) });
+  };
+
+  const transcriberUnavailable = () => fail('TRANSCRIBE_UNAVAILABLE', 'Transcrição indisponível.');
+
+  const transcribeEnvironment = async (
+    ...args: unknown[]
+  ): Promise<Result<TranscriptionEnvironment>> => {
+    if (args.length !== 0) return fail('IPC_BAD_ARGS', 'Argumentos inesperados.');
+    return deps.transcriber ? ok(await deps.transcriber.environment()) : transcriberUnavailable();
+  };
+
+  const transcribeStart = async (...args: unknown[]): Promise<Result<Transcript>> => {
+    const [request] = args;
+    if (
+      args.length !== 1 ||
+      !isPlainObject(request) ||
+      Object.keys(request).sort().join() !== 'clipId,language,project' ||
+      typeof request.clipId !== 'string' ||
+      typeof request.language !== 'string'
+    ) {
+      return fail('IPC_BAD_ARGS', 'Pedido de transcrição inválido.');
+    }
+    if (!deps.transcriber) return transcriberUnavailable();
+    return deps.transcriber.start({
+      project: request.project,
+      clipId: request.clipId,
+      language: request.language,
+    });
+  };
+
+  const transcribeCancel = async (...args: unknown[]): Promise<Result<boolean>> => {
+    if (args.length !== 0) return fail('IPC_BAD_ARGS', 'Argumentos inesperados.');
+    return ok(deps.transcriber?.cancel() ?? false);
+  };
+
+  /** O conteúdo é refeito aqui a partir do projeto validado; o destino vem do diálogo. */
+  const transcriptExport = async (
+    ...args: unknown[]
+  ): Promise<Result<{ fileName: string } | null>> => {
+    const [request] = args;
+    if (
+      args.length !== 1 ||
+      !isPlainObject(request) ||
+      Object.keys(request).sort().join() !== 'project,transcriptId' ||
+      typeof request.transcriptId !== 'string'
+    ) {
+      return fail('IPC_BAD_ARGS', 'Pedido de exportação inválido.');
+    }
+    if (!deps.showExportJsonDialog) return transcriberUnavailable();
+    const project = projectFromUnknown(request.project);
+    if (!project.ok) return project;
+    const document = buildTranscriptJson(project.value, request.transcriptId);
+    if (!document.ok) return document;
+    const chosen = await deps.showExportJsonDialog('transcricao.json');
+    if (!chosen) return ok(null);
+    const target = path.extname(chosen).toLowerCase() === '.json' ? chosen : `${chosen}.json`;
+    if (!isSafeAbsolutePath(target)) return fail('TRANSCRIPT_DEST_INVALID', 'Destino inválido.');
+    const key = pathKey(target, platform);
+    const protectedFile =
+      project.value.assets.some((a) => pathKey(a.path, platform) === key) ||
+      [...projectFiles.values()].some((f) => pathKey(f, platform) === key);
+    if (protectedFile) {
+      return fail('TRANSCRIPT_DEST_PROTECTED', 'Escolha outro arquivo: este pertence ao projeto.');
+    }
+    try {
+      await deps.atomicWriteFile(target, `${JSON.stringify(document.value, null, 2)}\n`);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? 'UNKNOWN';
+      log('warn', 'transcript_export_failed', { code });
+      return fail('TRANSCRIPT_WRITE_FAILED', 'Não foi possível gravar o arquivo JSON.');
+    }
+    return ok({ fileName: path.basename(target) });
+  };
+
   return {
+    [IPC_CHANNELS.transcribeEnvironment]: transcribeEnvironment,
+    [IPC_CHANNELS.transcribeStart]: transcribeStart,
+    [IPC_CHANNELS.transcribeCancel]: transcribeCancel,
+    [IPC_CHANNELS.transcriptExport]: transcriptExport,
+    [IPC_CHANNELS.matteEnvironment]: matteEnvironment,
+    [IPC_CHANNELS.matteLocateModel]: matteLocateModel,
+    [IPC_CHANNELS.matteStart]: matteStart,
+    [IPC_CHANNELS.matteCancel]: matteCancel,
+    [IPC_CHANNELS.matteUrl]: matteUrl,
     [IPC_CHANNELS.exportChooseDestination]: exportChooseDestination,
     [IPC_CHANNELS.exportStart]: exportStart,
     [IPC_CHANNELS.exportCancel]: exportCancel,

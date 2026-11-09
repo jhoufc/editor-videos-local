@@ -341,7 +341,7 @@ test('arrastar, miniaturas, multifaixa, composição, áudio, histórico e persi
   await page.getByRole('button', { name: 'Salvar', exact: true }).click();
   await expect(notice()).toContainText('Projeto salvo');
   const saved = JSON.parse(await readFile(projectFile, 'utf8'));
-  expect(saved.schemaVersion).toBe(2);
+  expect(saved.schemaVersion).toBe(6);
   expect(
     saved.tracks.map((t: { name: string; kind: string; order: number }) => [
       t.name,

@@ -212,7 +212,7 @@ describe('schema 2 e migração (D-036, CA-004-12/13)', () => {
     const raw = JSON.parse(text);
     raw.extra = 'mantido';
     const p = unwrap(parseProject(JSON.stringify(raw)));
-    expect(p.schemaVersion).toBe(2);
+    expect(p.schemaVersion).toBe(6);
     expect(p.tracks.every((t) => t.volume === 1)).toBe(true);
     expect((p as unknown as { extra: string }).extra).toBe('mantido');
     expect(validateProject(p)).toEqual([]);
@@ -230,7 +230,7 @@ describe('schema 2 e migração (D-036, CA-004-12/13)', () => {
     const raw = JSON.parse(serializeProject(p));
     raw.tracks[0].volume = 9;
     expect(parseProject(JSON.stringify(raw))).toMatchObject({ error: { code: 'PROJECT_INVALID' } });
-    expect(parseProject(JSON.stringify({ schemaVersion: 3 }))).toMatchObject({
+    expect(parseProject(JSON.stringify({ schemaVersion: 99 }))).toMatchObject({
       error: { code: 'PROJECT_SCHEMA_NEWER' },
     });
   });

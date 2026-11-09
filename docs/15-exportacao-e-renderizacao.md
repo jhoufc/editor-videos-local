@@ -45,7 +45,7 @@ Construído a partir de um **snapshot** do projeto (cópia validada por `project
 |---|---|---|
 | Contêiner | MP4 (`+faststart`) | Reprodução em players comuns e streaming progressivo |
 | Vídeo | H.264 (`libx264`), `yuv420p`, `-preset medium`, `-crf 18` | 4:2:0 é o formato mais compatível; CRF 18 ≈ visualmente sem perdas no x264, qualidade constante sem chutar bitrate; `medium` equilibra tempo e tamanho |
-| Resolução | 1920 × 1080 | Escopo do MVP |
+| Resolução | A do projeto (padrão 1920 × 1080) | `outputFor`, D-069 |
 | FPS | o do projeto (padrão 30/1), CFR | Conversão de fontes VFR/fps diferentes pelo filtro `fps` |
 | Áudio | AAC (`aac` nativo), 48 kHz, estéreo, 192 kb/s | Padrão de vídeo; 192 kb/s é transparente para a maioria do material em AAC-LC |
 
@@ -55,6 +55,7 @@ Sem H.264 ou AAC disponíveis, a exportação **falha** com a lista do que falta
 
 - Cadeia por fatia: recorte da entrada (`-ss`/`-t`) → `setpts=(PTS−STARTPTS)/velocidade` → pixels quadrados (`scale=iw*sar`) → encaixe sem distorção (`force_original_aspect_ratio=decrease`) → `pad` preto centralizado → `fps` do projeto → N quadros exatos (`trim=end_frame`; `tpad` de até 2 quadros só cobre arredondamento) → `concat`.
 - Lacunas: `color=black` com o número exato de quadros. O último quadro de um clipe **nunca** é estendido para cobrir lacunas.
+- Clipe transformado (CARTA 005.2): `scale` proporcional à escala do clipe e `overlay` sobre canvas preto, com corte nas bordas. Detalhes e medições em `docs/17`.
 - Horizontal, vertical, menor (ampliado, sem ganho de detalhe), maior (reduzido), mistos e SAR ≠ 1 seguem a mesma regra. Sem recorte automático.
 
 ## 5. Pipeline de áudio (D-045)
@@ -86,12 +87,15 @@ Ambiente verificado: FFmpeg **8.1.2-full_build (gyan.dev)**, instalado via WinGe
 
 Requisitos mínimos de desenvolvimento: FFmpeg ≥ 6 com `libx264`, `aac` e os filtros acima (o `-/filter_complex` exige FFmpeg 7+); FFprobe da mesma compilação.
 
-## 9. Licenças e distribuição (T24, P-029 — bloqueante para distribuição)
+## 9. Licenças e distribuição (P-029)
+
+Política atual (D-068): o CLARO Cut é publicado como código-fonte em repositório público no GitHub, sem obrigação de instalador, executáveis hospedados ou autoatualização. O usuário instala o FFmpeg por conta própria. Isso evita redistribuir o binário, mas **não resolve** o licenciamento: as obrigações sobre o código, as dependências e qualquer redistribuição futura continuam a revisar (P-029, P-034). As notas abaixo valem para o caso de embutir o FFmpeg.
+
 
 - A compilação usada é **GPL v3** (`--enable-gpl --enable-version3`); `libx264` é GPL v2+. Distribuir este executável junto do app exige cumprir a GPL v3 (texto da licença, oferta do código-fonte correspondente da compilação e das bibliotecas, sem restrições adicionais).
 - O CLARO Cut invoca o FFmpeg como processo separado; isso não dispensa as obrigações ao **redistribuir** o binário. Funcionar localmente não prova que a compilação é redistribuível.
 - H.264/AAC podem envolver licenciamento de patentes conforme o país e o modelo de distribuição.
-- Hoje o app **não** embute FFmpeg: usa o instalado pelo usuário. Antes de qualquer instalador (CARTA 006): escolher a compilação (ex.: LGPL + codificador alternativo, ou GPL com conformidade completa), revisão jurídica, e registrar a decisão.
+- Hoje o app **não** embute FFmpeg: usa o instalado pelo usuário. Antes de qualquer instalador: escolher a compilação (ex.: LGPL + codificador alternativo, ou GPL com conformidade completa), revisão jurídica, e registrar a decisão.
 
 ## 10. Estratégia de testes e medições
 
@@ -131,3 +135,15 @@ Medições (máquina de desenvolvimento, Windows):
 - Estimativa de espaço é heurística (20 Mb/s).
 - No Windows, um FFmpeg encerrado externamente sai com código 1, indistinguível de outra falha: a mensagem é genérica.
 - Intermitência observada uma vez no E2E multifaixa da CARTA 003 durante esta etapa e não reproduzida em 13 execuções seguintes (P-030).
+
+## Formatos (CARTA 005.3)
+Dimensões e FPS vêm do projeto validado no processo principal, e a verificação final compara o arquivo com eles. Medido no MP4: 1920×1080, 1080×1920, 1080×1080, 1440×1080, 1620×1080 e 640×480. 2 s de 30 fps exportaram em cerca de 1 s em todos, com pouca diferença entre eles. 4K não foi testado (P-042).
+
+## Camadas (CARTA 005.4)
+Fatia com duas ou mais camadas: `color=black` com N quadros exatos e um `overlay` por camada, de baixo para cima, cada clipe no tamanho da própria imagem. Aparo e velocidade são por camada. Cada camada é uma entrada do FFmpeg em cada fatia, inclusive as totalmente cobertas (D-082). Medido em 10 s de 1080p30: 3,3 s com 1 camada, 4,3 s com 2 e 4,9 s com 3. Detalhes em `docs/19`.
+
+## Remoção de fundo (CARTA 006)
+Fragmento com efeito sempre passa pela composição com `overlay`, lendo o resultado com `-c:v libvpx-vp9`. Efeito ligado sem resultado válido bloqueia antes de renderizar. A inferência nunca roda na exportação.
+
+## Legendas (CARTA 007)
+Depois da composição, um `drawtext` por linha, com fonte do sistema, linha de base e texto em arquivo. Exportar 100 s custou 38,2 s sem legendas, 39,1 s com 43 e 41,1 s com 400. Fonte ausente bloqueia antes de renderizar.

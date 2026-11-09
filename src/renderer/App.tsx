@@ -1,25 +1,52 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
+  centerClip,
   removeClip,
+  resetClipTransform,
   sequenceDurationUs,
   setClipSpeed,
+  setClipTransform,
+  setProjectFormat,
+  setTrackHidden,
+  setTrackLocked,
   setTrackMuted,
   setTrackVolume,
   splitClip,
   trimClipEnd,
   trimClipStart,
+  type ProjectFormat,
 } from '../domain/edit';
+import { formatLabel } from '../domain/canvas';
+import { setClipMatte, setMatteEnabled } from '../domain/background-removal';
+import {
+  addTranscript,
+  captionsLinkedTo,
+  editSegmentText,
+  generateCaptions,
+  mergeSegmentWithNext,
+  promoteCaptionStyle,
+  removeCaption,
+  resetCaptionStyle,
+  setCaptionStyle,
+  setCaptionText,
+  setCaptionTiming,
+  setCaptionVisible,
+  splitCaption,
+  transcriptForClip,
+  unlinkCaption,
+} from '../domain/speech-ops';
+import { closeGap, closeGapAllTracks, globalGapImpact } from '../domain/gaps';
 import {
   addAsset,
   clipTimelineDurationUs,
   clipTimelineEndUs,
   createProject,
   randomId,
-  SPEED_PRESETS,
   type MediaAsset,
   type Project,
 } from '../domain/project';
 import { formatTimecode, formatUs, US_PER_SECOND } from '../domain/time';
+import type { ClipTransform } from '../domain/transform';
 import { clampZoom, DEFAULT_PX_PER_SECOND, type TimelineScale } from '../domain/timeline-scale';
 import {
   insertWithPlacement,
@@ -28,18 +55,33 @@ import {
   type Placement,
 } from '../domain/placement';
 import { relinkAsset } from '../domain/relink';
-import { addTrack, clipsInTrack, moveTrack, removeTrack, renameTrack } from '../domain/tracks';
+import {
+  addTrack,
+  addTrackBeside,
+  clipsInTrack,
+  moveTrack,
+  removeEmptyTracks,
+  removeTrack,
+  renameTrack,
+} from '../domain/tracks';
 import { snapToFrame } from '../domain/time';
 import { mediaAssetFromProbe } from '../shared/media';
 import { fileNameOf } from '../shared/paths';
 import type { OpenProjectResult } from '../shared/ipc';
 import type { Result } from '../shared/result';
 import { ExportDialog, useExportStatus } from './components/ExportDialog';
+import { CaptionPanel, type CaptionPanelHandlers } from './components/CaptionPanel';
+import { MatteDialog } from './components/MatteDialog';
+import { TranscriptPanel, type TranscriptHandlers } from './components/TranscriptPanel';
+import { IDLE_TRANSCRIPTION, type TranscriptionStatus } from '../shared/transcription';
 import { Home } from './components/Home';
 import { ShortcutsHelp } from './components/ShortcutsHelp';
 import { useExternalDrop, type ExternalDropTarget } from './library/useExternalDrop';
 import { Monitor } from './components/Monitor';
+import { ProjectFormatDialog } from './components/ProjectFormatDialog';
+import { PropertiesPanel, type PropertiesHandlers } from './components/PropertiesPanel';
 import { isActive } from '../shared/export';
+import { IDLE_MATTE_STATUS, type MatteStatus } from '../shared/matte';
 import { MediaPanel } from './library/MediaPanel';
 import { useLibraryDrag } from './library/useLibraryDrag';
 import { ThumbnailStore } from './thumbnails/thumbnail-store';
@@ -51,12 +93,25 @@ import {
   editorReducer,
   isDirty,
   redoAvailable,
+  selectedCaption,
   selectedClip,
+  selectedGap,
   undoAvailable,
 } from './editor/editor-state';
 import { PlaybackController } from './playback/playback-controller';
+import { fullscreenKeyAction } from './workspace/fullscreen-keys';
+import {
+  withAllTrackViews,
+  withTrackView,
+  type GuidePrefs,
+  type TrackViewCommand,
+  type WorkspacePrefs,
+} from './workspace/workspace-prefs';
+import { loadWorkspacePrefs, saveWorkspacePrefs } from './workspace/workspace-storage';
 
 type Notice = { kind: 'info' | 'error'; text: string } | null;
+
+const NO_TRACK_VIEWS: WorkspacePrefs['projects'][string] = {};
 
 const isTextEntry = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
@@ -68,6 +123,19 @@ export function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [homeRefresh, setHomeRefresh] = useState(0);
+  const [formatOpen, setFormatOpen] = useState(false);
+  const [matteOpen, setMatteOpen] = useState(false);
+  const [matteStatus, setMatteStatus] = useState<MatteStatus>(IDLE_MATTE_STATUS);
+  useEffect(() => window.claro.onMatteStatus(setMatteStatus), []);
+  const [sideTab, setSideTab] = useState<'properties' | 'transcript'>('properties');
+  const [transcriptionStatus, setTranscriptionStatus] =
+    useState<TranscriptionStatus>(IDLE_TRANSCRIPTION);
+  useEffect(() => window.claro.onTranscriptionStatus(setTranscriptionStatus), []);
+  const [monitorFullscreen, setMonitorFullscreen] = useState(false);
+  // Preferências locais: nunca entram no projeto, no histórico nem na exportação (D-074).
+  const [prefs, setPrefs] = useState(loadWorkspacePrefs);
+  useEffect(() => saveWorkspacePrefs(prefs), [prefs]);
+  const [transformingClipId, setTransformingClipId] = useState<string | null>(null);
   const exportStatus = useExportStatus();
   const exporting = isActive(exportStatus.state);
   const [notice, setNotice] = useState<Notice>(null);
@@ -76,12 +144,23 @@ export function App() {
 
   const controller = useMemo(
     () =>
-      new PlaybackController(async (asset) => {
-        const result = await window.claro.resolveMediaUrl(asset.path);
-        return result.ok
-          ? { url: result.value.url }
-          : { error: result.error.message, code: result.error.code };
-      }),
+      new PlaybackController(
+        async (asset) => {
+          const result = await window.claro.resolveMediaUrl(asset.path);
+          return result.ok
+            ? { url: result.value.url }
+            : { error: result.error.message, code: result.error.code };
+        },
+        async (asset, matte) => {
+          const result = await window.claro.matteUrl({
+            resultId: matte.resultId,
+            assetPath: asset.path,
+          });
+          return result.ok
+            ? { url: result.value.url }
+            : { error: result.error.message, code: result.error.code };
+        },
+      ),
     [],
   );
   useEffect(() => () => controller.dispose(), [controller]);
@@ -95,6 +174,8 @@ export function App() {
   const project = editor ? currentProject(editor) : null;
   const dirty = editor ? isDirty(editor) : false;
   const selected = editor ? selectedClip(editor) : undefined;
+  const gap = editor ? selectedGap(editor) : null;
+  const caption = editor ? selectedCaption(editor) : undefined;
   const sequenceUs = project ? sequenceDurationUs(project) : 0;
 
   // O controlador sempre enxerga o mesmo projeto que a timeline (fonte única).
@@ -142,7 +223,7 @@ export function App() {
   const newProject = () => {
     if (!confirmDiscard()) return;
     dispatch({ type: 'load', project: createProject({ name: 'Novo projeto' }), fileName: null });
-    info('Projeto 1920×1080 criado. Arraste uma mídia para a timeline ou adicione faixas.');
+    info('Projeto criado. Arraste uma mídia para a timeline ou adicione faixas.');
   };
 
   const closeProject = () => {
@@ -235,7 +316,7 @@ export function App() {
     const asset = project.assets.find((a) => a.id === assetId);
     if (!asset) return;
     const track = project.tracks
-      .filter((t) => t.kind === asset.kind)
+      .filter((t) => t.kind === asset.kind && !t.locked)
       .sort((a, b) => a.order - b.order)[0];
     const startUs = track
       ? project.clips
@@ -373,6 +454,13 @@ export function App() {
 
   const split = () => {
     if (!project) return;
+    if (caption) {
+      apply(
+        splitCaption(project, caption.id, controller.getSnapshot().timeUs),
+        'Legenda dividida.',
+      );
+      return;
+    }
     if (!selected) return error('Selecione um clipe para dividir.');
     const t = controller.getSnapshot().timeUs;
     controller.pause();
@@ -443,6 +531,14 @@ export function App() {
         const name = r.value.project.tracks.find((t) => t.id === r.value.trackId)?.name;
         latestApply.current({ ok: true, value: r.value.project }, `Faixa "${name}" criada.`);
       },
+      onAddBeside(trackId, side) {
+        const p = latestProject.current;
+        if (!p) return;
+        const r = addTrackBeside(p, trackId, side);
+        if (!r.ok) return latestApply.current(r, null);
+        const name = r.value.project.tracks.find((t) => t.id === r.value.trackId)?.name;
+        latestApply.current({ ok: true, value: r.value.project }, `Faixa "${name}" criada.`);
+      },
       onRename(trackId, name) {
         const p = latestProject.current;
         if (!p) return null;
@@ -462,6 +558,7 @@ export function App() {
         const count = clipsInTrack(p, trackId);
         if (
           count > 0 &&
+          !track.locked &&
           !window.confirm(
             `Remover a faixa "${track.name}" e ${count} clipe(s) dela da timeline?\n` +
               'As mídias continuam na biblioteca e os arquivos originais não são alterados. ' +
@@ -476,17 +573,220 @@ export function App() {
           null,
         );
       },
+      onRemoveEmpty() {
+        const p = latestProject.current;
+        if (!p) return;
+        const r = removeEmptyTracks(p);
+        if (!r.ok) return latestApply.current(r, null);
+        const { removed, keptLocked } = r.value;
+        const kept = keptLocked > 0 ? ` ${keptLocked} bloqueada(s) mantida(s).` : '';
+        latestApply.current(
+          { ok: true, value: r.value.project },
+          `${removed} faixa(s) vazia(s) removida(s) (Ctrl+Z desfaz).${kept}`,
+        );
+      },
+      onToggleHidden(trackId) {
+        const p = latestProject.current;
+        const track = p?.tracks.find((t) => t.id === trackId);
+        if (p && track) latestApply.current(setTrackHidden(p, trackId, !track.hidden), null);
+      },
+      onToggleLocked(trackId) {
+        const p = latestProject.current;
+        const track = p?.tracks.find((t) => t.id === trackId);
+        if (p && track) latestApply.current(setTrackLocked(p, trackId, !track.locked), null);
+      },
+      onViewChange(trackId, change) {
+        const p = latestProject.current;
+        if (p) setPrefs((current) => withTrackView(current, p.id, trackId, change));
+      },
     }),
     [],
   );
 
+  const projectId = project?.id ?? null;
+  const onTrackViewCommand = useCallback((command: TrackViewCommand) => {
+    const p = latestProject.current;
+    if (!p) return;
+    const ids = p.tracks.map((t) => t.id);
+    setPrefs((current) => withAllTrackViews(current, p.id, ids, command));
+  }, []);
+  const setGuides = useCallback(
+    (guides: GuidePrefs) => setPrefs((current) => ({ ...current, guides })),
+    [],
+  );
+
+  /** Formato da sequência (T13): uma entrada no histórico; a mensagem volta ao diálogo. */
+  const applyFormat = (format: ProjectFormat) => {
+    if (!project) return null;
+    const result = setProjectFormat(project, format);
+    if (!result.ok) return result.error.code === 'EDIT_NOOP' ? null : result.error.message;
+    apply(result, `Formato alterado para ${formatLabel(format.width, format.height)}.`);
+    return null;
+  };
+
   const remove = () => {
+    if (project && caption) {
+      apply(removeCaption(project, caption.id), 'Legenda excluída (Ctrl+Z desfaz).');
+      return;
+    }
     if (!project || !selected) return;
     apply(
       removeClip(project, selected.id),
       'Clipe removido da timeline (a mídia continua importada).',
       null,
     );
+  };
+
+  /** Fecha a lacuna selecionada; a operação global pede confirmação se move outras faixas. */
+  const closeSelectedGap = (scope: 'track' | 'all') => {
+    if (!project || !gap) return;
+    const duration = formatUs(gap.durationUs);
+    if (scope === 'track') {
+      const name = project.tracks.find((t) => t.id === gap.trackId)?.name;
+      apply(
+        closeGap(project, gap.trackId, gap.startUs),
+        `Lacuna de ${duration} fechada em "${name}".`,
+      );
+      return;
+    }
+    const impact = globalGapImpact(project, gap);
+    if (
+      impact.allowed &&
+      impact.tracksMoved > 1 &&
+      !window.confirm(
+        `Fechar a lacuna de ${duration} em todas as faixas?\n` +
+          `${impact.clipsMoved} clipe(s) em ${impact.tracksMoved} faixas serão movidos juntos, ` +
+          'mantendo o sincronismo. Nenhum clipe é cortado. Você pode desfazer com Ctrl+Z.',
+      )
+    ) {
+      return;
+    }
+    apply(
+      closeGapAllTracks(project, gap.trackId, gap.startUs),
+      `Lacuna de ${duration} fechada em todas as faixas.`,
+    );
+  };
+
+  const properties: PropertiesHandlers = {
+    onSpeed: changeSpeed,
+    onTransform(change) {
+      if (!project || !selected) return null;
+      const result = setClipTransform(project, selected.id, change);
+      if (!result.ok) return result.error.code === 'EDIT_NOOP' ? null : result.error.message;
+      apply(result, null);
+      return null;
+    },
+    onTransformPreview(transform) {
+      if (selected) controller.previewTransform(selected.id, transform);
+    },
+    onCenter() {
+      if (project && selected) apply(centerClip(project, selected.id), null);
+    },
+    onResetTransform() {
+      if (project && selected) apply(resetClipTransform(project, selected.id), null);
+    },
+    onCloseGap: closeSelectedGap,
+    onOpenMatte: () => setMatteOpen(true),
+    onToggleMatte(enabled) {
+      if (project && selected) apply(setMatteEnabled(project, selected.id, enabled), null);
+    },
+  };
+
+  const captionHandlers: CaptionPanelHandlers = {
+    onText(id, text) {
+      if (project) apply(setCaptionText(project, id, text), null);
+    },
+    onStyle(id, change) {
+      if (project) apply(setCaptionStyle(project, id, change), null);
+    },
+    onResetStyle(id) {
+      if (project) apply(resetCaptionStyle(project, id), null);
+    },
+    onPromoteStyle(id) {
+      if (project) apply(promoteCaptionStyle(project, id), 'Estilo padrão atualizado.');
+    },
+    onVisible(id, visible) {
+      if (project) apply(setCaptionVisible(project, id, visible), null);
+    },
+    onUnlink(id) {
+      if (project) apply(unlinkCaption(project, id), null);
+    },
+    onRemove(id) {
+      if (project) apply(removeCaption(project, id), 'Legenda excluída (Ctrl+Z desfaz).');
+    },
+  };
+
+  const startTranscription = async (language: string) => {
+    if (!project || !selected) return;
+    const clipId = selected.id;
+    const existing = transcriptForClip(project, selected);
+    if (
+      existing?.segments.some((s) => s.edited) &&
+      !window.confirm('Transcrever de novo substitui suas correções neste clipe. Continuar?')
+    ) {
+      return;
+    }
+    const result = await window.claro.transcribeStart({ project, clipId, language });
+    if (!result.ok) {
+      if (result.error.code !== 'TRANSCRIBE_CANCELED') error(result.error.message);
+      return;
+    }
+    const current = latestProject.current;
+    if (current) {
+      latestApply.current(addTranscript(current, result.value, true), 'Transcrição concluída.');
+    }
+  };
+
+  const transcriptHandlers: TranscriptHandlers = {
+    onStart: (language) => void startTranscription(language),
+    onCancel: () => void window.claro.transcribeCancel(),
+    onEditSegment(transcriptId, segmentId, text) {
+      if (project) apply(editSegmentText(project, transcriptId, segmentId, text), null);
+    },
+    onMerge(transcriptId, segmentId) {
+      if (project) apply(mergeSegmentWithNext(project, transcriptId, segmentId), null);
+    },
+    onExportJson(transcriptId) {
+      if (!project) return;
+      void window.claro.transcriptExport({ project, transcriptId }).then((result) => {
+        if (!result.ok) error(result.error.message);
+        else if (result.value) info(`Transcrição exportada em "${result.value.fileName}".`);
+      });
+    },
+    onGenerateCaptions(transcriptId) {
+      if (!project || !selected) return;
+      const count = captionsLinkedTo(project, selected.id, transcriptId);
+      if (
+        count > 0 &&
+        !window.confirm(`Substituir as ${count} legendas já geradas deste clipe? Ctrl+Z desfaz.`)
+      ) {
+        return;
+      }
+      apply(generateCaptions(project, transcriptId, selected.id), 'Legendas geradas.');
+    },
+  };
+
+  /** Processa fora da interface; o resultado entra no histórico só depois de conferido. */
+  const startMatte = async () => {
+    if (!project || !selected) return;
+    const clipId = selected.id;
+    const result = await window.claro.matteStart({ project, clipId });
+    if (!result.ok) {
+      if (result.error.code !== 'MATTE_CANCELED') error(result.error.message);
+      return;
+    }
+    const current = latestProject.current;
+    if (!current) return;
+    if (latestApply.current(setClipMatte(current, clipId, result.value), 'Fundo removido.')) {
+      setMatteOpen(false);
+    }
+  };
+
+  /** Soltar a alça/imagem no monitor: uma única entrada no histórico (R6). */
+  const commitTransform = (clipId: string, transform: ClipTransform) => {
+    if (!project) return;
+    const applied = apply(setClipTransform(project, clipId, transform), null);
+    if (!applied) controller.previewTransform(clipId, null);
   };
 
   const undoEdit = () => editor && undoAvailable(editor) && dispatch({ type: 'undo' });
@@ -521,13 +821,56 @@ export function App() {
   // Atalhos globais (ignorados enquanto se digita em campos de texto).
   const keyHandler = useRef<(e: KeyboardEvent) => void>(() => undefined);
   const onKeyDown = (e: KeyboardEvent) => {
+    // Tela cheia: lista fechada de ações, para nenhum atalho de edição disparar (T19).
+    if (monitorFullscreen) {
+      // Tab e Enter continuam navegando pelos controles da própria tela cheia.
+      if (e.key === 'Tab' || e.key === 'Enter') return;
+      e.preventDefault();
+      const dir = e.key === 'ArrowLeft' ? -1 : 1;
+      switch (fullscreenKeyAction(e)) {
+        case 'exit':
+          setMonitorFullscreen(false);
+          break;
+        case 'toggle-play':
+          controller.toggle();
+          break;
+        case 'step-back':
+        case 'step-forward':
+          controller.step(dir);
+          break;
+        case 'second-back':
+        case 'second-forward':
+          controller.pause();
+          controller.seek(controller.getSnapshot().timeUs + dir * US_PER_SECOND);
+          break;
+        case 'go-start':
+          controller.seek(0);
+          break;
+        case 'go-end':
+          controller.seek(sequenceUs);
+          break;
+        case 'ignore':
+          break;
+      }
+      return;
+    }
     // Com o diálogo de exportação aberto, atalhos da timeline não agem por trás dele.
     if (e.key === 'F1' || (e.key === '?' && !isTextEntry(e.target))) {
       e.preventDefault();
       setHelpOpen(true);
       return;
     }
-    if (!project || busy || exportOpen || helpOpen || isTextEntry(e.target)) return;
+    if (
+      !project ||
+      busy ||
+      exportOpen ||
+      helpOpen ||
+      formatOpen ||
+      matteOpen ||
+      isTextEntry(e.target)
+    ) {
+      return;
+    }
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
     if (ctrl && (key === 'y' || (key === 'z' && e.shiftKey))) {
@@ -566,9 +909,19 @@ export function App() {
     } else if (key === 's') {
       e.preventDefault();
       split();
-    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+    } else if (key === 'g') {
       e.preventDefault();
-      remove();
+      setGuides({ ...prefs.guides, visible: !prefs.guides.visible });
+    } else if (key === 'f') {
+      e.preventDefault();
+      if (sequenceUs > 0) setMonitorFullscreen(true);
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      // Regra por seleção (exclusiva): lacuna selecionada fecha; clipe selecionado sai.
+      e.preventDefault();
+      if (gap) closeSelectedGap('track');
+      else remove();
+    } else if (e.key === 'Escape') {
+      dispatch({ type: 'select', clipId: null });
     }
   };
   useEffect(() => {
@@ -581,6 +934,9 @@ export function App() {
   }, []);
 
   const selectedAsset = selected && project?.assets.find((a) => a.id === selected.assetId);
+  const selectedLocked = project?.tracks.find((t) => t.id === selected?.trackId)?.locked ?? false;
+  const showProperties = prefs.showProperties;
+  const trackViews = (projectId && prefs.projects[projectId]) || NO_TRACK_VIEWS;
 
   return (
     <div className="app">
@@ -616,6 +972,16 @@ export function App() {
               ? 'Exportando…'
               : 'Exportar vídeo'}
         </button>
+        {project && (
+          <button
+            onClick={() => setFormatOpen(true)}
+            disabled={busy || exporting}
+            title="Proporção, resolução e quadros por segundo da sequência"
+            data-testid="format-open"
+          >
+            Formato: {formatLabel(project.width, project.height)}
+          </button>
+        )}
         <span className="spacer" />
         <button
           onClick={() => setHelpOpen(true)}
@@ -651,7 +1017,7 @@ export function App() {
           refreshKey={homeRefresh}
         />
       ) : (
-        <main className="editor">
+        <main className={`editor ${showProperties ? '' : 'no-properties'}`}>
           <MediaPanel
             assets={project.assets}
             busy={busy}
@@ -661,15 +1027,98 @@ export function App() {
             onDragStart={libraryDrag.begin}
           />
 
-          <Monitor project={project} controller={controller} sequenceUs={sequenceUs} />
+          <Monitor
+            project={project}
+            controller={controller}
+            sequenceUs={sequenceUs}
+            selectedClipId={selected?.id ?? null}
+            onTransformActive={setTransformingClipId}
+            onTransformCommit={commitTransform}
+            guides={prefs.guides}
+            onGuidesChange={setGuides}
+            fullscreen={monitorFullscreen}
+            onFullscreenChange={setMonitorFullscreen}
+            selectedCaptionId={caption?.id ?? null}
+            onSelectCaption={(captionId) => dispatch({ type: 'selectCaption', captionId })}
+            onCaptionStyle={captionHandlers.onStyle}
+            onCaptionText={captionHandlers.onText}
+          />
+
+          {showProperties && (
+            <div className="side-panel">
+              <div className="side-tabs" role="tablist">
+                <button
+                  role="tab"
+                  aria-selected={sideTab === 'properties'}
+                  data-testid="tab-properties"
+                  onClick={() => setSideTab('properties')}
+                >
+                  Propriedades
+                </button>
+                <button
+                  role="tab"
+                  aria-selected={sideTab === 'transcript'}
+                  data-testid="tab-transcript"
+                  onClick={() => setSideTab('transcript')}
+                >
+                  Transcrição
+                </button>
+              </div>
+              {sideTab === 'transcript' ? (
+                <aside className="properties" aria-label="Transcrição">
+                  <TranscriptPanel
+                    project={project}
+                    clip={selected}
+                    asset={selectedAsset}
+                    status={transcriptionStatus}
+                    controller={controller}
+                    handlers={transcriptHandlers}
+                  />
+                </aside>
+              ) : caption ? (
+                <aside className="properties" aria-label="Legenda">
+                  <CaptionPanel
+                    key={`${caption.id}|${caption.text}`}
+                    project={project}
+                    caption={caption}
+                    handlers={captionHandlers}
+                  />
+                </aside>
+              ) : (
+                <PropertiesPanel
+                  project={project}
+                  clip={selected}
+                  asset={selectedAsset}
+                  gap={gap}
+                  gapImpact={gap ? globalGapImpact(project, gap) : null}
+                  locked={selectedLocked}
+                  handlers={properties}
+                />
+              )}
+            </div>
+          )}
 
           <div className="editbar" role="toolbar" aria-label="Ferramentas de edição">
-            <button onClick={split} disabled={!selected} title="Ctrl+B (ou S)" data-testid="split">
+            <button
+              onClick={split}
+              disabled={!selected && !caption}
+              title="Ctrl+B (ou S)"
+              data-testid="split"
+            >
               Dividir no playhead
             </button>
             <button onClick={remove} disabled={!selected} title="Delete">
               Remover clipe
             </button>
+            <button
+              onClick={() => closeSelectedGap('track')}
+              disabled={!gap}
+              title="Selecione uma lacuna na timeline (Delete)"
+              data-testid="gap-close-toolbar"
+            >
+              Fechar lacuna
+            </button>
+            <span className="separator" />
             <button
               onClick={() => undoEdit()}
               disabled={!undoAvailable(editor)}
@@ -696,65 +1145,44 @@ export function App() {
             <button onClick={fitZoom} disabled={sequenceUs === 0}>
               Ajustar
             </button>
-            <span className="separator" />
-            <label className="speed-control">
-              Velocidade
-              <select
-                value={selected ? String(selected.speed) : ''}
-                disabled={!selected}
-                onChange={(e) => changeSpeed(Number(e.currentTarget.value))}
-                data-testid="speed-select"
-                aria-label="Velocidade do clipe selecionado"
-              >
-                {!selected && <option value="">—</option>}
-                {selected && !(SPEED_PRESETS as readonly number[]).includes(selected.speed) && (
-                  <option value={String(selected.speed)}>
-                    {String(selected.speed).replace('.', ',')}x (personalizada)
-                  </option>
-                )}
-                {SPEED_PRESETS.map((speed) => (
-                  <option key={speed} value={String(speed)}>
-                    {String(speed).replace('.', ',')}x
-                  </option>
-                ))}
-              </select>
-            </label>
+            <span className="spacer" />
             <button
-              onClick={() => changeSpeed(1)}
-              disabled={!selected || selected.speed === 1}
-              data-testid="speed-reset"
-              title="Voltar para 1x"
+              onClick={() =>
+                setPrefs((current) => ({ ...current, showProperties: !current.showProperties }))
+              }
+              aria-pressed={showProperties}
+              data-testid="properties-toggle"
+              title="Mostrar ou ocultar o painel de propriedades"
             >
-              1x
+              Propriedades
             </button>
-            <span className="clip-info" data-testid="clip-info">
-              {selected
-                ? `${selectedAsset ? fileNameOf(selectedAsset.path) : 'Clipe'} · início ${formatTimecode(
-                    selected.timelineStartUs,
-                    project.fps,
-                  )} · duração ${formatUs(clipTimelineDurationUs(selected))} · origem ${formatUs(
-                    selected.sourceInUs,
-                  )}–${formatUs(selected.sourceOutUs)}${
-                    selectedAsset ? ` de ${formatUs(selectedAsset.durationUs)}` : ''
-                  }${selected.speed !== 1 ? ` · ${String(selected.speed).replace('.', ',')}x` : ''}`
-                : 'Nenhum clipe selecionado'}
-            </span>
           </div>
 
           <Timeline
             project={project}
             scale={scale}
             selectedClipId={selected?.id ?? null}
+            selectedGap={gap}
+            transformingClipId={transformingClipId}
             controller={controller}
             thumbs={thumbs}
             externalGhost={libraryDrag.ghost}
             apiRef={timelineApi}
             onSelect={(clipId) => dispatch({ type: 'select', clipId })}
+            onSelectGap={(trackId, atUs) => dispatch({ type: 'selectGap', gap: { trackId, atUs } })}
+            onCloseGap={() => closeSelectedGap('track')}
             onEdit={onTimelineEdit}
             onViewportWidth={onViewportWidth}
             audioHandlers={audioHandlers}
             trackHandlers={trackHandlers}
             onZoom={(pxPerSecond) => setScale({ pxPerSecond })}
+            trackViews={trackViews}
+            onTrackViewCommand={onTrackViewCommand}
+            selectedCaptionId={caption?.id ?? null}
+            onSelectCaption={(captionId) => dispatch({ type: 'selectCaption', captionId })}
+            onCaptionTiming={(id, startUs, endUs) => {
+              if (project) apply(setCaptionTiming(project, id, startUs, endUs), null);
+            }}
           />
         </main>
       )}
@@ -766,6 +1194,23 @@ export function App() {
         />
       )}
       {helpOpen && <ShortcutsHelp onClose={() => setHelpOpen(false)} />}
+      {matteOpen && project && selected && (
+        <MatteDialog
+          project={project}
+          clip={selected}
+          status={matteStatus}
+          onStart={() => void startMatte()}
+          onCancelJob={() => void window.claro.matteCancel()}
+          onClose={() => setMatteOpen(false)}
+        />
+      )}
+      {formatOpen && project && (
+        <ProjectFormatDialog
+          project={project}
+          onApply={applyFormat}
+          onClose={() => setFormatOpen(false)}
+        />
+      )}
       {externalDrop.active && (
         <div className="external-drop-overlay" data-testid="external-drop-overlay">
           <span>

@@ -7,13 +7,15 @@ export const SHORTCUTS: [string, string][] = [
   ['Shift + ← / →', 'Um segundo para trás / frente'],
   ['Home / End', 'Início / fim da sequência'],
   ['Ctrl + B (ou S)', 'Dividir o clipe selecionado no playhead'],
-  ['Delete', 'Remover o clipe selecionado da timeline'],
+  ['Delete', 'Remover o clipe ou a legenda selecionada, ou fechar a lacuna selecionada'],
   ['Ctrl + Z', 'Desfazer'],
   ['Ctrl + Y / Ctrl + Shift + Z', 'Refazer'],
   ['Ctrl + S', 'Salvar'],
   ['Ctrl + Shift + S', 'Salvar como'],
   ['Alt + roda do mouse', 'Zoom da timeline mantendo o instante sob o cursor'],
-  ['Esc', 'Cancelar arraste'],
+  ['G', 'Mostrar ou ocultar as guias de composição'],
+  ['F', 'Tela cheia do monitor (Esc sai)'],
+  ['Esc', 'Cancelar arraste ou limpar a seleção'],
   ['F1 / ?', 'Mostrar esta ajuda'],
 ];
 
@@ -46,7 +48,8 @@ export function ShortcutsHelp({ onClose }: { onClose(): void }) {
           ])}
         </dl>
         <p className="hint small">
-          Atalhos não agem enquanto você digita num campo ou com um diálogo aberto.
+          Atalhos não agem enquanto você digita num campo ou com um diálogo aberto. Na tela cheia,
+          só funcionam reprodução e navegação.
         </p>
         <div className="modal-actions">
           <button onClick={onClose} autoFocus>

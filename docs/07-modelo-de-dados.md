@@ -2,10 +2,10 @@
 Unidades temporais: microssegundos inteiros; identificadores UUID; timestamps UTC ISO 8601.
 | Entidade | Campos e tipos | Relações |
 |---|---|---|
-| Project | id:UUID, schemaVersion:int, name:string, width:1920, height:1080, fps:racional, createdAt, updatedAt | 1:N MediaAsset, 1:N Track |
+| Project | id:UUID, schemaVersion:int, name:string, width:int, height:int (padrão 1920×1080; limites em docs/18), fps:racional, createdAt, updatedAt | 1:N MediaAsset, 1:N Track |
 | MediaAsset | id:UUID, path:string, kind:video/audio, durationUs:int, width?:int, height?:int, fps?:racional, audio:boolean, status | 1:N Clip |
-| Track | id:UUID, projectId:UUID, kind:video/audio, order:int, name:string, muted:boolean | 1:N Clip |
-| Clip | id:UUID, trackId:UUID, assetId:UUID, timelineStartUs:int, sourceInUs:int, sourceOutUs:int, speed:number | 1 MediaAsset e 1 Track |
+| Track | id:UUID, projectId:UUID, kind:video/audio, order:int, name:string, muted:boolean, volume:number | 1:N Clip |
+| Clip | id:UUID, trackId:UUID, assetId:UUID, timelineStartUs:int, sourceInUs:int, sourceOutUs:int, speed:number, transform:{scale:number, x:int, y:int} | 1 MediaAsset e 1 Track |
 | ExportJob | id:UUID, projectId:UUID, outputPath:string, state:enum, progress:0..100, errorCode?:string | Histórico apenas da sessão no MVP |
 ## Estados e restrições
 MediaAsset status = pronta/ausente/inválida. Clip válido exige asset presente, faixa compatível, tempo não negativo, recorte válido, speed finita entre 0,5 e 2.
@@ -20,6 +20,8 @@ Sem mudança de formato: `schemaVersion` 1 já guardava várias faixas (`tracks[
 `schemaVersion` = 2. Mudança: `Track.volume` (número 0–2, padrão 1). Migração 1→2 automática ao abrir (acrescenta `volume: 1`, preserva campos desconhecidos); projetos salvos passam a ser schema 2 e versões anteriores do app os recusam como "versão mais nova". `Clip.speed` já existia (0,5–2).
 ## Estado do schema (CARTA 005)
 Sem mudança: a exportação lê o schema 2 como está. `ExportJob` continua só em memória (estado do serviço na sessão); nenhum dado de exportação é gravado no projeto.
+## Schema 3 (CARTA 005.2)
+`Clip.transform` em todos os clipes (sem efeito nos de áudio). Migração 2 → 3 grava o padrão `{scale: 1, x: 0, y: 0}` e preserva campos desconhecidos. Lacunas não são persistidas. Significado dos valores em `docs/17`.
 ## Índices
 Em memória: Map por id; arrays por track ordenados por timelineStartUs. Sem banco SQL ou índices em disco.
 ## Privacidade
@@ -28,3 +30,15 @@ Caminhos locais potencialmente pessoais: não telemetrar nem enviar; logs sem pa
 Excluir clip/track é reversível via histórico de comandos da sessão, sem remover mídia original; após fechar, não há auditoria persistente no MVP. Descartar projeto não exclui originais.
 ## Isolamento
 Não há organizações ou multiusuários; SO controla acesso a arquivos locais.
+
+## Schema 4 (CARTA 005.3)
+`schemaVersion` = 4. Mudanças: `Track.hidden` (booleano; sempre `false` em áudio) e `Track.locked` (booleano); `Project.width` e `Project.height` deixam de ser fixos. Migração 3→4 automática: `hidden` e `locked` falsos, sem sobrescrever valores existentes; dimensões mantidas; campos desconhecidos preservados. Altura, recolhimento e guias **não** fazem parte do schema: ficam em `localStorage` (D-074).
+
+## Composição (CARTA 005.4)
+Sem mudança de schema: continua 4. Camadas são derivadas de faixas, clipes e `Clip.transform` a cada instante; guias e encaixe não são persistidos. Em memória, `RenderPlan` ganhou o segmento `layers`.
+
+## Schema 5 (CARTA 006)
+`schemaVersion` = 5. `Clip.matte`: `null` ou `{enabled, resultId, modelId, pipelineVersion, rangeStartUs, rangeEndUs}`. Migração 4→5: `matte: null`; campos desconhecidos preservados. Resultados e pesos ficam no perfil do aplicativo, fora do projeto e do Git.
+
+## Schema 6 (CARTA 007)
+`schemaVersion` = 6. Novos em `Project`: `transcripts`, `captions` e `captionStyle`. Migração 5→6: listas vazias e estilo derivado do formato; campos desconhecidos preservados. Formato completo em `docs/21`.

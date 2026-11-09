@@ -9,6 +9,7 @@
 import { fail, ok, type Result } from '../shared/result';
 import {
   DEFAULT_VOLUME,
+  lockedTrackError,
   randomId,
   tracksForDisplay,
   validateProject,
@@ -62,9 +63,43 @@ export function addTrack(
     name: nextTrackName(project, kind),
     muted: false,
     volume: DEFAULT_VOLUME,
+    hidden: false,
+    locked: false,
   };
   const result = commit(project, [...project.tracks, track]);
   return result.ok ? ok({ project: result.value, trackId: track.id }) : result;
+}
+
+/**
+ * Cria uma faixa do mesmo tipo logo acima ou abaixo de `referenceId` NA EXIBIÇÃO. Reparte
+ * os valores de `order` do tipo; faixas do outro tipo e clipes não mudam. Numa faixa de
+ * vídeo, a posição decide a camada de composição.
+ */
+export function addTrackBeside(
+  project: Project,
+  referenceId: string,
+  side: 'above' | 'below',
+  newId: IdFactory = randomId,
+): Result<{ project: Project; trackId: string }> {
+  const reference = project.tracks.find((t) => t.id === referenceId);
+  if (!reference) return fail('TRACK_NOT_FOUND', 'Faixa não encontrada.');
+  const added = addTrack(project, reference.kind, newId);
+  if (!added.ok) return added;
+  const created = added.value.project.tracks.find((t) => t.id === added.value.trackId)!;
+  const others = tracksForDisplay(added.value.project).filter(
+    (t) => t.kind === reference.kind && t.id !== created.id,
+  );
+  const at = others.findIndex((t) => t.id === referenceId) + (side === 'above' ? 0 : 1);
+  const display = [...others.slice(0, at), created, ...others.slice(at)];
+  const orders = display.map((t) => t.order).sort((a, b) => a - b);
+  // Exibição de vídeo é da maior `order` para a menor; a de áudio, o contrário.
+  if (reference.kind === 'video') orders.reverse();
+  const nextOrder = new Map(display.map((t, i) => [t.id, orders[i]!]));
+  const result = commit(
+    added.value.project,
+    added.value.project.tracks.map((t) => ({ ...t, order: nextOrder.get(t.id) ?? t.order })),
+  );
+  return result.ok ? ok({ project: result.value, trackId: created.id }) : result;
 }
 
 export function renameTrack(project: Project, trackId: string, rawName: string): Result<Project> {
@@ -127,15 +162,42 @@ export const clipsInTrack = (project: Project, trackId: string) =>
 /**
  * Remove a faixa e os clipes dela da timeline numa única operação (desfazível). Mídias
  * continuam na biblioteca; arquivos não são tocados. A confirmação para faixa ocupada é
- * responsabilidade da interface (ela informa `clipsInTrack`).
+ * responsabilidade da interface (ela informa `clipsInTrack`). Faixa bloqueada é recusada.
  */
 export function removeTrack(project: Project, trackId: string): Result<Project> {
   if (!project.tracks.some((t) => t.id === trackId)) {
     return fail('TRACK_NOT_FOUND', 'Faixa não encontrada.');
   }
+  const locked = lockedTrackError(project, trackId);
+  if (locked) return locked;
   return commit(
     project,
     project.tracks.filter((t) => t.id !== trackId),
     project.clips.filter((c) => c.trackId !== trackId),
   );
+}
+
+/** Vazia = sem clipes no modelo; recolher, ocultar ou mutar não muda isso (T3). */
+export const isTrackEmpty = (project: Project, trackId: string) =>
+  !project.clips.some((c) => c.trackId === trackId);
+
+/** Faixas que "Remover faixas vazias" alcança: bloqueadas ficam de fora (D-072). */
+export const removableEmptyTracks = (project: Project) =>
+  project.tracks.filter((t) => !t.locked && isTrackEmpty(project, t.id));
+
+/**
+ * Remove todas as faixas vazias e desbloqueadas numa única entrada do histórico. Faixas
+ * mantidas conservam `order` (a ordem relativa não muda), nome e configurações.
+ */
+export function removeEmptyTracks(
+  project: Project,
+): Result<{ project: Project; removed: number; keptLocked: number }> {
+  const removable = new Set(removableEmptyTracks(project).map((t) => t.id));
+  if (removable.size === 0) return fail('TRACK_NONE_EMPTY', 'Não há faixas vazias para remover.');
+  const keptLocked = project.tracks.filter((t) => t.locked && isTrackEmpty(project, t.id)).length;
+  const result = commit(
+    project,
+    project.tracks.filter((t) => !removable.has(t.id)),
+  );
+  return result.ok ? ok({ project: result.value, removed: removable.size, keptLocked }) : result;
 }

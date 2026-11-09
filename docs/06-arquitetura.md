@@ -52,6 +52,32 @@ Logs locais estruturados de operação/erro com IDs e códigos, sem conteúdo e 
 ## Testes
 Vitest para operações temporais e serialização; integração FFprobe/FFmpeg com mídias sintéticas; e2e básico de projeto e exportação.
 ## Deploy
-Instalador Windows [HIPÓTESE] após revisar redistribuição de FFmpeg e codecs. Desenvolvimento com executáveis locais configuráveis; `.env.example` apenas para opções não secretas; caminhos resolvidos no main.
+Publicação do código-fonte em repositório público no GitHub (D-068): usuário instala Node e FFmpeg; instalador não é obrigatório. Embutir FFmpeg ou publicar executáveis exige revisar a redistribuição (P-029). Desenvolvimento com executáveis locais configuráveis; `.env.example` apenas para opções não secretas; caminhos resolvidos no main.
 ## Evolução
 Aprimorar preview e desempenho antes de GPU, proxies ou novas plataformas.
+## Transformações e lacunas (CARTA 005.2)
+`src/domain/transform.ts` (geometria pura) e `src/domain/gaps.ts` (derivação e fechamento) são usados pela interface, pelo controlador de reprodução e pelo plano de renderização. O monitor aplica `previewCss` ao `<video>`; a exportação aplica a mesma geometria com `scale` + `overlay`. Nenhum novo canal IPC. Ver `docs/17`.
+
+## Faixas, composição e espaço de trabalho (CARTA 005.3)
+- Domínio: `canvas.ts` (limites e presets), `guides.ts` (geometria), `tracks.ts` (faixas vazias e criação relativa), `lockedTrackError` em `project.ts` como verificação única de bloqueio, e `visibleVideoTracksTopDown` em `preview.ts`.
+- Renderer: `workspace/` guarda preferências locais validadas e o teclado da tela cheia; `PopupMenu` é o menu único; `ProjectFormatDialog` chama `setProjectFormat`.
+- Exportação: `outputFor(project)` substitui o preset fixo; `buildRenderCommand` já recebia largura e altura do plano.
+- Main: `permissions.ts` concede só `fullscreen`. Nenhum canal IPC novo. Detalhes em `docs/18`.
+
+## Composição em camadas (CARTA 005.4)
+- Domínio: `resolveLayers` é a fonte única; `resolvePreview` é a camada superior; `snapToCenter` em `transform.ts`.
+- Renderer: `Monitor` monta uma `VideoSurface` por faixa de vídeo; o `PlaybackController` é o único dono de fonte, tempo, seek e empilhamento. Substitui o `<video>` único de D-027.
+- Exportação: `VideoSegment` ganha o tipo `layers`; `buildRenderCommand` compõe com `overlay` em ordem.
+- Sem canal IPC, permissão, schema ou dependência novos. Detalhes em `docs/19`.
+
+## Remoção de fundo (CARTA 006)
+- Domínio: `matte.ts` e `background-removal.ts`, sem conhecer o modelo.
+- Main: `matting/matte-service.ts` (tarefa única), `matte-cache.ts` (identidade e publicação atômica) e 5 canais IPC específicos com validação.
+- Worker: `matte-worker.ts`, processo separado com ONNX Runtime e FFmpeg sem shell.
+- Prévia e exportação usam o mesmo arquivo derivado. Detalhes em `docs/20`.
+
+## Transcrição e legendas (CARTA 007)
+- Domínio: `speech.ts` e `speech-ops.ts`, sem conhecer o motor; `reconcileCaptions` aplicado no reducer.
+- Adaptador: `adapters/asr/whisper-ffmpeg.ts` monta argumentos e interpreta a saída.
+- Main: `transcription/transcription-service.ts`, tarefa única, e 4 canais IPC específicos.
+- Renderer: painéis, `CaptionOverlay` em SVG lógico e `CaptionLane`. Detalhes em `docs/21`.

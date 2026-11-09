@@ -10,6 +10,7 @@
  *    criada só ao soltar, na mesma operação do histórico.
  * 4. Destino de tipo incompatível → inválido (como antes: não se redireciona entre tipos).
  * 5. Sem faixa sob o ponteiro (timeline vazia ou área abaixo das faixas) → nova faixa.
+ * 6. Faixa bloqueada: origem ou destino bloqueado → inválido; nunca é escolhida (T5).
  * O instante pretendido é sempre mantido; nenhum outro clipe muda.
  */
 import { fail, ok, type Result } from '../shared/result';
@@ -51,6 +52,11 @@ export function planPlacement(project: Project, req: PlacementRequest): Placemen
         }
       : { kind: 'new', trackKind: req.mediaKind };
 
+  const moving = project.clips.find((c) => c.id === req.ignoreClipId);
+  const origin = project.tracks.find((t) => t.id === moving?.trackId);
+  if (origin?.locked) {
+    return { kind: 'invalid', reason: `A faixa "${origin.name}" está bloqueada.` };
+  }
   if (req.desiredTrackId === null) return newTrack();
   const display = tracksForDisplay(project);
   const desiredIndex = display.findIndex((t) => t.id === req.desiredTrackId);
@@ -65,12 +71,15 @@ export function planPlacement(project: Project, req: PlacementRequest): Placemen
           : `Áudios só podem ir para faixas de áudio (não "${desired.name}").`,
     };
   }
+  if (desired.locked) {
+    return { kind: 'invalid', reason: `A faixa "${desired.name}" está bloqueada.` };
+  }
   const free = (trackId: string) =>
     rangeIsFree(project, trackId, req.startUs, req.durationUs, req.ignoreClipId);
   if (free(desired.id)) return { kind: 'existing', trackId: desired.id, redirected: false };
   const candidates = display
     .map((t, i) => ({ t, distance: Math.abs(i - desiredIndex), above: i < desiredIndex }))
-    .filter(({ t }) => t.kind === req.mediaKind && t.id !== desired.id && free(t.id))
+    .filter(({ t }) => t.kind === req.mediaKind && !t.locked && t.id !== desired.id && free(t.id))
     .sort((a, b) => a.distance - b.distance || Number(b.above) - Number(a.above));
   const best = candidates[0];
   if (best) return { kind: 'existing', trackId: best.t.id, redirected: true };

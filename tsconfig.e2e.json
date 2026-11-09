@@ -4,5 +4,10 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["node"]
   },
-  "include": ["tests/e2e", "src/renderer/global.d.ts", "playwright.config.ts"]
+  "include": [
+    "tests/e2e",
+    "tests/unit/preview-layers.test.ts",
+    "src/renderer/global.d.ts",
+    "playwright.config.ts"
+  ]
 }

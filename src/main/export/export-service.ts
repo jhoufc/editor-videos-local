@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildRenderCommand, parseProgress } from '../../adapters/ffmpeg/render-command';
 import { buildRenderPlan, type RenderPlan } from '../../domain/render-plan';
+import { captionFont } from '../../domain/speech';
 import { projectFromUnknown } from '../../domain/serialization';
 import { US_PER_SECOND } from '../../domain/time';
 import {
@@ -58,6 +59,10 @@ export interface ExportDeps {
   onStatus?(status: ExportStatus): void;
   /** Diretório para arquivos auxiliares (filtergraph); padrão: temporário do SO. */
   scratchRoot?: string;
+  /** Confere identidade e integridade de um resultado de remoção de fundo (T19). */
+  resolveMatte?(resultId: string, assetPath: string): Promise<Result<string>>;
+  /** Pasta das fontes do sistema; padrão: a do Windows. */
+  fontDir?: string;
 }
 
 export interface ExportRequest {
@@ -218,7 +223,53 @@ export class ExportService {
       this.set('preparing', { message: 'Preparando o plano de renderização…' });
       scratch = await mkdtemp(path.join(this.deps.scratchRoot ?? tmpdir(), 'claro-export-'));
       const assetPath = new Map(plan.media.map((m) => [m.assetId, m.path]));
-      const command = buildRenderCommand(plan, (id) => assetPath.get(id)!);
+      const mattePath = new Map<string, string>();
+      for (const m of plan.mattes) {
+        if (!this.deps.resolveMatte || !caps.value.decoders.has('libvpx-vp9')) {
+          return this.failWith(
+            'EXPORT_MATTE_UNAVAILABLE',
+            'Este FFmpeg não lê o resultado de "Remover fundo" (falta libvpx-vp9).',
+          );
+        }
+        const resolved = await this.deps.resolveMatte(m.resultId, m.path);
+        if (!resolved.ok) {
+          return this.failWith(
+            'EXPORT_MATTE_INVALID',
+            `${resolved.error.message} Ou desligue o efeito antes de exportar.`,
+          );
+        }
+        mattePath.set(m.resultId, resolved.value);
+      }
+      const fontDir = this.deps.fontDir ?? path.join(process.env.WINDIR ?? 'C:\\Windows', 'Fonts');
+      if (plan.captions.length > 0) {
+        if (!caps.value.filters.has('drawtext')) {
+          return this.failWith(
+            'EXPORT_CAPTIONS_UNAVAILABLE',
+            'Este FFmpeg não desenha texto (falta o filtro drawtext).',
+          );
+        }
+        for (const file of new Set(plan.captions.map((c) => captionFont(c.style.fontId).file))) {
+          if ((await this.deps.checkAccess(path.join(fontDir, file))) !== 'ok') {
+            return this.failWith(
+              'EXPORT_FONT_MISSING',
+              `A fonte "${file}" não está instalada neste computador. Escolha outra na legenda.`,
+            );
+          }
+        }
+      }
+      const scratchDir = scratch;
+      const command = buildRenderCommand(
+        plan,
+        (id) => assetPath.get(id)!,
+        (id) => mattePath.get(id)!,
+        {
+          fontPathOf: (file) => path.join(fontDir, file),
+          textPathOf: (name) => path.join(scratchDir, name),
+        },
+      );
+      for (const file of command.textFiles) {
+        await writeFile(path.join(scratchDir, file.name), file.content, 'utf8');
+      }
       const graphFile = path.join(scratch, 'filtergraph.txt');
       await writeFile(graphFile, command.filterGraph, 'utf8');
       this.checkCanceled();

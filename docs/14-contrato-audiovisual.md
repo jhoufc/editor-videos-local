@@ -29,11 +29,12 @@ Implementação de referência: `src/domain/preview.ts` (`resolvePreview`, `reso
 ## 4. Faixas e composição visual
 
 - `Track.order` é única no projeto. Entre faixas de vídeo, **maior `order` = camada superior** (D-026). Padrão: Vídeo 2 sobre Vídeo 1.
-- Em cada instante, percorre-se as faixas de vídeo de cima para baixo; a primeira com clipe ativo decide a imagem (D-027).
+- Em cada instante, todas as faixas de vídeo não ocultas com clipe ativo formam camadas, pintadas de baixo para cima (D-078, `docs/19`).
 - Lacuna na camada de cima deixa ver a de baixo; nenhuma camada → **preto**.
-- Sem transparência, opacidade ou blending: a camada visível cobre totalmente as de baixo.
-- Saída 1920×1080 com proporção preservada e barras pretas quando necessário (RN-012); sem upscale como "melhoria".
-- Mídia ausente na camada visível é **opaca**: a prévia mostra "Mídia ausente"; a exportação deve **bloquear** (RN-011), nunca pular silenciosamente para a camada de baixo.
+- Cada clipe cobre só os pixels da própria imagem, com opacidade de 100%. Fora dela, inclusive nas barras de encaixe, aparece a camada de baixo; sem nenhuma, preto.
+- Saída nas dimensões do projeto, com proporção preservada (RN-012); sem upscale como "melhoria".
+- Enquadramento: `Clip.transform` (escala uniforme e posição em pixels lógicos) vale igual na prévia e na exportação; o padrão reproduz o encaixe acima. Definição em `docs/17`.
+- Mídia ausente não vira camada: se for a superior, a prévia mostra "Mídia ausente" sobre as de baixo; a exportação deve **bloquear** (RN-011), nunca omitir silenciosamente.
 
 ## 5. Fontes de áudio e áudio encoberto
 
@@ -68,7 +69,7 @@ Sem clipping digital (≥ 1,0) na saída nos cenários testados. Isso **não** �
 
 ## 8. Sincronização (prévia)
 
-- Relógio da prévia: tempo do `<video>` da camada visível (convertido pela velocidade); em lacunas, relógio de parede (D-039).
+- Relógio da prévia: tempo do `<video>` da camada superior (convertido pela velocidade); em lacunas, relógio de parede (D-039, D-080). Camadas inferiores seguem como escravas, com a política das vozes de áudio.
 - Vozes de áudio escravas: desvio > 40 ms → ajuste de taxa de até ±4%; > 200 ms → seek, no máximo um a cada 800 ms por voz.
 - Medido (E2E): a 2x, desvio máximo da voz ≈ 80–115 ms em tempo de mídia (≈ 40–57 ms de sequência); vídeo ≤ 42 ms; após seek, ≤ 111 ms de mídia. A prévia **não** é quadro-exata; a exportação deve ser determinística por amostra/quadro e não herdar essas tolerâncias.
 - Cortes: troca de clipe exige seek; atraso medido de 30–58 ms por corte (mesma mídia ou mídia diferente). Não é gapless (P-012).
@@ -90,9 +91,19 @@ Detalhes em `docs/15-exportacao-e-renderizacao.md`. Regras adicionais definidas 
 
 Checklist original (todos atendidos e testados):
 
-- Mesma seleção de camada visível por instante (seção 4) e preto nas lacunas.
+- Mesmas camadas por instante (seção 4) e preto onde não há conteúdo.
 - Mesmo mapeamento timeline → mídia e mesma velocidade para imagem e som (seção 3).
 - Mesmas fontes sonoras, ganhos e mutes (seções 5–6), sem duplicar o áudio embutido.
 - Proteção de pico equivalente (seção 7), sem normalização automática.
 - Duração final = duração da sequência, tolerância de 1 quadro (CA-008).
 - Bloqueio explícito com mídia ausente/inválida (seção 9).
+
+## Faixas ocultas e formato (CARTA 005.3)
+- Faixa de vídeo oculta não contribui com imagem; a próxima visível decide o quadro. Continua sendo fonte de áudio, salvo se estiver muda, e conta na duração da sequência.
+- A saída usa as dimensões do projeto (padrão 1920×1080), sem deformar a imagem. Detalhes em `docs/18`.
+
+## Remoção de fundo (CARTA 006)
+Efeito ativo troca a imagem do clipe pelo resultado com alfa, mantendo geometria, ordem, velocidade e áudio. O instante no resultado é `origem − início do trecho processado`. Detalhes em `docs/20`.
+
+## Legendas (CARTA 007)
+Legenda aparece em [início, fim) da sequência, acima de todas as camadas, com a mesma geometria na prévia e no MP4. Transcrição usa o tempo da mídia e acompanha aparo e velocidade pelo mesmo mapeamento dos clipes. Detalhes em `docs/21`.

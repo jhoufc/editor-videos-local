@@ -31,7 +31,7 @@ describe('serialização do projeto', () => {
   });
 
   it('grava schemaVersion', () => {
-    expect(JSON.parse(serializeProject(sampleProject())).schemaVersion).toBe(2);
+    expect(JSON.parse(serializeProject(sampleProject())).schemaVersion).toBe(6);
   });
 
   it('preserva campos desconhecidos em vez de descartá-los (D-016)', () => {
@@ -57,8 +57,8 @@ describe('serialização do projeto', () => {
 
   it('chave __proto__ no arquivo não polui protótipos', () => {
     const text = serializeProject(sampleProject()).replace(
-      '"schemaVersion": 2,',
-      '"schemaVersion": 2, "__proto__": { "polluted": true },',
+      '"schemaVersion": 3,',
+      '"schemaVersion": 3, "__proto__": { "polluted": true },',
     );
     const parsed = parseProject(text);
     expect(parsed.ok).toBe(true);

@@ -7,13 +7,19 @@ const common = {
   platform: 'node',
   format: 'cjs',
   target: 'node22',
-  external: ['electron'],
+  external: ['electron', 'onnxruntime-node'],
   sourcemap: true,
   logLevel: 'info',
 };
 
 await Promise.all([
   build({ ...common, entryPoints: ['src/main/main.ts'], outfile: 'dist/main/main.cjs' }),
+  // Worker de IA: processo próprio, fora do main (CARTA 006).
+  build({
+    ...common,
+    entryPoints: ['src/main/matting/matte-worker.ts'],
+    outfile: 'dist/main/matte-worker.cjs',
+  }),
   build({
     ...common,
     entryPoints: ['src/preload/preload.ts'],

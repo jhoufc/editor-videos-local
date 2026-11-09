@@ -2,10 +2,13 @@
   "name": "claro-cut",
   "version": "0.1.0",
   "private": true,
+  "license": "GPL-3.0-only",
   "description": "CLARO Cut — editor de vídeo desktop offline e não destrutivo",
   "main": "dist/main/main.cjs",
   "type": "module",
   "scripts": {
+    "postinstall": "node scripts/setup-model.mjs",
+    "setup:model": "node scripts/setup-model.mjs",
     "dev": "node scripts/dev.mjs",
     "build": "npm run build:renderer && npm run build:electron",
     "build:renderer": "vite build",
@@ -20,6 +23,7 @@
     "test:e2e": "npm run build && playwright test"
   },
   "dependencies": {
+    "onnxruntime-node": "1.31.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

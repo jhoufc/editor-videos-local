@@ -289,11 +289,24 @@ describe('compatibilidade com projetos da CARTA 001 (CA-002-09)', () => {
     ).value;
     const original = JSON.parse(text);
     expect(value.missingAssetIds).toEqual([original.assets[0].id]);
-    // Migração 1 → 2 (D-036): só schemaVersion e Track.volume = 1 são acrescentados.
+    // Migrações 1 → 3: só schemaVersion, Track.volume e Clip.transform padrão são acrescentados.
     const migrated = {
       ...original,
-      schemaVersion: 2,
-      tracks: original.tracks.map((t: object) => ({ ...t, volume: 1 })),
+      schemaVersion: 6,
+      transcripts: [],
+      captions: [],
+      captionStyle: expect.objectContaining({ fontId: 'arial' }),
+      tracks: original.tracks.map((t: object) => ({
+        ...t,
+        volume: 1,
+        hidden: false,
+        locked: false,
+      })),
+      clips: original.clips.map((c: object) => ({
+        ...c,
+        transform: { scale: 1, x: 0, y: 0 },
+        matte: null,
+      })),
     };
     expect({ ...value.project, assets: original.assets }).toEqual(migrated);
   });
@@ -484,5 +497,91 @@ describe('arraste externo e recentes (CA-0051-11/12/18)', () => {
       error: { code: 'IPC_BAD_ARGS' },
     });
     expect(await handlers[IPC_CHANNELS.recentRemove]('a'.repeat(24))).toEqual(ok(true));
+  });
+});
+
+describe('exportação da transcrição (T12)', () => {
+  const AID = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const TID = 'tttttttt-0000-4000-8000-000000000001';
+  function project() {
+    const base = createProject({ initialTracks: 'default', name: 'P', newId: sequentialIds() });
+    return {
+      ...base,
+      assets: [
+        {
+          id: AID,
+          path: MEDIA,
+          kind: 'video' as const,
+          durationUs: 10_000_000,
+          width: 640,
+          height: 360,
+          audio: true,
+          status: 'ready' as const,
+        },
+      ],
+      transcripts: [
+        {
+          id: TID,
+          assetId: AID,
+          clipId: 'cccccccc-0000-4000-8000-000000000001',
+          language: 'pt',
+          modelId: 'whisper-small-ggml',
+          rangeStartUs: 0,
+          rangeEndUs: 10_000_000,
+          segments: [{ id: 's1', startUs: 0, endUs: 1_000_000, text: 'Ação "ok"', edited: true }],
+          createdAt: '2026-11-08T00:00:00.000Z',
+          updatedAt: '2026-11-08T00:00:00.000Z',
+        },
+      ],
+    };
+  }
+  const call = (deps: Partial<HandlerDeps>, arg: unknown) =>
+    createHandlers(fakeDeps(deps))[IPC_CHANNELS.transcriptExport](arg);
+
+  it('grava JSON legível, com extensão, de forma atômica', async () => {
+    const atomicWriteFile = vi.fn(async () => undefined);
+    const result = await call(
+      { atomicWriteFile, showExportJsonDialog: async () => 'C:\\saida\\fala' },
+      { project: project(), transcriptId: TID },
+    );
+    expect(result).toEqual({ ok: true, value: { fileName: 'fala.json' } });
+    const [target, content] = atomicWriteFile.mock.calls[0] as unknown as [string, string];
+    expect(target).toBe('C:\\saida\\fala.json');
+    const doc = JSON.parse(content);
+    expect(doc.segments[0].text).toBe('Ação "ok"');
+    expect(content).not.toContain(MEDIA.replace(/\\/g, '\\\\'));
+  });
+
+  it('cancelar não grava; falha de escrita vira erro claro', async () => {
+    const atomicWriteFile = vi.fn(async () => {
+      throw Object.assign(new Error('x'), { code: 'EACCES' });
+    });
+    expect(
+      await call(
+        { atomicWriteFile, showExportJsonDialog: async () => null },
+        {
+          project: project(),
+          transcriptId: TID,
+        },
+      ),
+    ).toEqual({ ok: true, value: null });
+    expect(atomicWriteFile).not.toHaveBeenCalled();
+    expect(
+      await call(
+        { atomicWriteFile, showExportJsonDialog: async () => 'C:\\s\\a.json' },
+        {
+          project: project(),
+          transcriptId: TID,
+        },
+      ),
+    ).toMatchObject({ error: { code: 'TRANSCRIPT_WRITE_FAILED' } });
+  });
+
+  it('rejeita pedido fora do formato, sem abrir diálogo', async () => {
+    const showExportJsonDialog = vi.fn(async () => 'C:\\s\\a.json');
+    expect(await call({ showExportJsonDialog }, { project: project() })).toMatchObject({
+      error: { code: 'IPC_BAD_ARGS' },
+    });
+    expect(showExportJsonDialog).not.toHaveBeenCalled();
   });
 });

@@ -20,11 +20,18 @@ import { atomicWriteFile, checkFileAccess, isRegularFile } from './files';
 import { createHandlers, registerIpcHandlers } from './ipc-handlers';
 import { log } from './logger';
 import { MediaAccess } from './media-access';
+import { TranscriptionService } from './transcription/transcription-service';
+import { TRANSCRIPTION_STATUS_EVENT } from '../shared/ipc';
+import { MatteCache } from './matting/matte-cache';
+import { MatteService } from './matting/matte-service';
+import { isPermissionAllowed } from './permissions';
 import { handleMediaRequest, MEDIA_SCHEME } from './media-protocol';
 import { spawnFfmpegRunner, ThumbnailService } from './thumbnail-service';
 import { ExportService } from './export/export-service';
 import { RecentProjects } from './recent-projects';
-import { EXPORT_STATUS_EVENT } from '../shared/ipc';
+import { EXPORT_STATUS_EVENT, MATTE_STATUS_EVENT } from '../shared/ipc';
+import { readCapabilities } from './export/ffmpeg-tools';
+import { MATTE_MODEL_FILE } from '../shared/matte';
 
 app.enableSandbox();
 
@@ -85,8 +92,42 @@ const exporter = new ExportService({
   probeSource: (filePath) => runFfprobe(filePath, { executable: ffprobeExecutable() }),
   checkAccess: checkFileAccess,
   onStatus: (status) => mainWindow?.webContents.send(EXPORT_STATUS_EVENT, status),
+  resolveMatte: (resultId, assetPath) => matting.resolve(resultId, assetPath),
 });
-app.on('before-quit', () => exporter.cancel());
+// Remoção de fundo (CARTA 006): worker separado; pesos e resultados no perfil do app, nunca no Git.
+const matteCache = new MatteCache(path.join(app.getPath('userData'), 'matte-cache'));
+void matteCache.cleanStaging().catch(() => log('warn', 'matte_cache_cleanup_failed'));
+const matting = new MatteService({
+  ffmpeg: ffmpegExecutable(),
+  ffprobe: ffprobeExecutable(),
+  workerRuntime: process.execPath,
+  workerScript: path.join(__dirname, 'matte-worker.cjs'),
+  modelsDir: path.join(app.getPath('userData'), 'models'),
+  repoModelsDir: path.join(app.getAppPath(), 'models'),
+  cache: matteCache,
+  isAuthorized: (filePath) => mediaAccess.has(filePath),
+  capabilities: async () => {
+    const caps = await readCapabilities(ffmpegExecutable());
+    return caps.ok ? caps.value : null;
+  },
+  onStatus: (status) => mainWindow?.webContents.send(MATTE_STATUS_EVENT, status),
+});
+// Transcrição (CARTA 007): FFmpeg com o filtro whisper; modelo em `models/` ou no perfil do app.
+const transcriber = new TranscriptionService({
+  ffmpeg: ffmpegExecutable(),
+  modelDirs: [path.join(app.getPath('userData'), 'models'), path.join(app.getAppPath(), 'models')],
+  isAuthorized: (filePath) => mediaAccess.has(filePath),
+  filters: async () => {
+    const caps = await readCapabilities(ffmpegExecutable());
+    return caps.ok ? caps.value.filters : null;
+  },
+  onStatus: (status) => mainWindow?.webContents.send(TRANSCRIPTION_STATUS_EVENT, status),
+});
+app.on('before-quit', () => {
+  exporter.cancel();
+  matting.cancel();
+  transcriber.cancel();
+});
 
 app.on('will-quit', () => {
   try {
@@ -212,6 +253,26 @@ function registerIpc(): void {
     mediaAccess,
     thumbnails,
     exporter,
+    matting,
+    transcriber,
+    async showExportJsonDialog(suggestedName) {
+      if (!mainWindow) return null;
+      const result = await dialog.showSaveDialog(mainWindow, {
+        title: 'Exportar transcrição',
+        defaultPath: suggestedName,
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      return result.canceled ? null : (result.filePath ?? null);
+    },
+    async showOpenModelDialog() {
+      if (!mainWindow) return null;
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Localizar modelo de IA',
+        properties: ['openFile'],
+        filters: [{ name: MATTE_MODEL_FILE, extensions: ['onnx'] }],
+      });
+      return result.canceled ? null : (result.filePaths[0] ?? null);
+    },
     recents: new RecentProjects(
       path.join(app.getPath('userData'), 'recent-projects.json'),
       isRegularFile,
@@ -232,9 +293,13 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(() => {
-  // App offline: nenhuma permissão de navegador é concedida.
-  session.defaultSession.setPermissionRequestHandler((_wc, _perm, callback) => callback(false));
-  session.defaultSession.setPermissionCheckHandler(() => false);
+  // App offline: nenhuma permissão de navegador é concedida, exceto a tela cheia do monitor.
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) =>
+    callback(isPermissionAllowed(permission)),
+  );
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
+    isPermissionAllowed(permission),
+  );
   // Sem menu padrão do Electron: no Windows soltar Alt ativava a barra de menu e
   // atrapalhava Alt + roda (zoom da timeline). Atalhos do app ficam no renderer (D-056).
   Menu.setApplicationMenu(null);

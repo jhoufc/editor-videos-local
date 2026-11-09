@@ -8,6 +8,8 @@ import {
   type Rational,
   type Track,
 } from './project';
+import { defaultCaptionStyle, type Caption, type CaptionStyle, type Transcript } from './speech';
+import { DEFAULT_TRANSFORM, type ClipTransform } from './transform';
 
 /** Formato persistido. O status da mídia é gravado, mas sempre recalculado ao abrir. */
 export function serializeProject(project: Project): string {
@@ -29,6 +31,45 @@ const MIGRATIONS: Record<number, (raw: Raw) => Raw> = {
     tracks: Array.isArray(raw.tracks)
       ? raw.tracks.map((t) => (isObject(t) && t.volume === undefined ? { ...t, volume: 1 } : t))
       : raw.tracks,
+  }),
+  // 2 → 3: clipes ganham `transform`; o padrão reproduz o enquadramento anterior (D-061).
+  2: (raw) => ({
+    ...raw,
+    schemaVersion: 3,
+    clips: Array.isArray(raw.clips)
+      ? raw.clips.map((c) =>
+          isObject(c) && c.transform === undefined
+            ? { ...c, transform: { ...DEFAULT_TRANSFORM } }
+            : c,
+        )
+      : raw.clips,
+  }),
+  // 3 → 4: faixas ganham `hidden` e `locked` (desligados). O canvas já era persistido:
+  // projetos antigos continuam 1920×1080, com o mesmo enquadramento (D-069).
+  3: (raw) => ({
+    ...raw,
+    schemaVersion: 4,
+    tracks: Array.isArray(raw.tracks)
+      ? raw.tracks.map((t) =>
+          isObject(t) ? { ...t, hidden: t.hidden ?? false, locked: t.locked ?? false } : t,
+        )
+      : raw.tracks,
+  }),
+  // 4 → 5: clipes ganham `matte` (sem efeito). Nada mais muda (D-083).
+  4: (raw) => ({
+    ...raw,
+    schemaVersion: 5,
+    clips: Array.isArray(raw.clips)
+      ? raw.clips.map((c) => (isObject(c) && c.matte === undefined ? { ...c, matte: null } : c))
+      : raw.clips,
+  }),
+  // 5 → 6: sem transcrições nem legendas; o estilo padrão deriva do formato do projeto.
+  5: (raw) => ({
+    ...raw,
+    schemaVersion: 6,
+    transcripts: raw.transcripts ?? [],
+    captions: raw.captions ?? [],
+    captionStyle: raw.captionStyle ?? defaultCaptionStyle(Number(raw.width), Number(raw.height)),
   }),
 };
 
@@ -73,8 +114,8 @@ function normalize(raw: Raw): Project | null {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     id: raw.id as string,
     name: raw.name as string,
-    width: raw.width as Project['width'],
-    height: raw.height as Project['height'],
+    width: raw.width as number,
+    height: raw.height as number,
     fps: pickRational(raw.fps),
     createdAt: raw.createdAt as string,
     updatedAt: raw.updatedAt as string,
@@ -101,6 +142,8 @@ function normalize(raw: Raw): Project | null {
       name: t.name as string,
       muted: t.muted as boolean,
       volume: t.volume as number,
+      hidden: t.hidden as boolean,
+      locked: t.locked as boolean,
     })),
     clips: (clips as Raw[]).map((c): Clip => ({
       ...c,
@@ -111,7 +154,12 @@ function normalize(raw: Raw): Project | null {
       sourceInUs: c.sourceInUs as number,
       sourceOutUs: c.sourceOutUs as number,
       speed: c.speed as number,
+      transform: c.transform as ClipTransform,
+      matte: c.matte as Clip['matte'],
     })),
+    transcripts: raw.transcripts as Transcript[],
+    captions: raw.captions as Caption[],
+    captionStyle: raw.captionStyle as CaptionStyle,
   };
 }
 

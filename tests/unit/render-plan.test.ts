@@ -85,24 +85,24 @@ describe('plano de renderização (T3, D-043/D-044)', () => {
       const seg = plan.video.find((s) => frame >= s.startFrame && frame < s.startFrame + s.frames)!;
       const preview = resolvePreview(p, t);
       if (preview.kind === 'clip') {
-        expect(seg).toMatchObject({ kind: 'clip', clipId: preview.clip.id });
+        // A camada superior do plano é a mesma da prévia.
+        const top = seg.kind === 'layers' ? seg.layers.at(-1)! : seg.kind === 'clip' ? seg : null;
+        expect(top).toMatchObject({ clipId: preview.clip.id });
         // origem do quadro = início do segmento + quadros decorridos × velocidade
-        if (seg.kind === 'clip') {
-          const expected =
-            seg.sourceStartUs +
-            Math.round(
-              (frameToUs(frame, plan.output.fps) - frameToUs(seg.startFrame, plan.output.fps)) *
-                seg.speed,
-            );
-          expect(Math.abs(expected - preview.sourceUs)).toBeLessThanOrEqual(
-            Math.ceil(34_000 * seg.speed),
+        const expected =
+          top!.sourceStartUs +
+          Math.round(
+            (frameToUs(frame, plan.output.fps) - frameToUs(seg.startFrame, plan.output.fps)) *
+              top!.speed,
           );
-        }
+        expect(Math.abs(expected - preview.sourceUs)).toBeLessThanOrEqual(
+          Math.ceil(34_000 * top!.speed),
+        );
       } else {
         expect(seg.kind).toBe('black');
       }
     }
-    expect(plan.video.map((s) => s.kind)).toEqual(['clip', 'clip', 'clip', 'black']);
+    expect(plan.video.map((s) => s.kind)).toEqual(['clip', 'layers', 'clip', 'black']);
   });
 
   it('áudio: mesmas fontes da prévia em cada instante, incluindo vídeo encoberto (T21)', () => {
@@ -139,7 +139,10 @@ describe('plano de renderização (T3, D-043/D-044)', () => {
       [cid(1), 1],
       [cid(3), 0.5],
     ]);
-    expect(plan.video.some((s) => s.kind === 'clip' && s.clipId === cid(2))).toBe(true); // imagem continua
+    const imageClips = plan.video.flatMap((s) =>
+      s.kind === 'clip' ? [s.clipId] : s.kind === 'layers' ? s.layers.map((l) => l.clipId) : [],
+    );
+    expect(imageClips).toContain(cid(2)); // imagem continua
   });
 
   it('bloqueia projeto vazio e mídia USADA ausente; ignora mídia ausente não usada (T4)', () => {
@@ -176,7 +179,10 @@ describe('comando FFmpeg (D-047)', () => {
       expect(cmd.inputArgs[cmd.inputArgs.indexOf(p) - 1]).toBe('-i');
     }
     expect(cmd.inputArgs.filter((a) => a === '-i')).toHaveLength(
-      plan.video.filter((s) => s.kind === 'clip').length + plan.audio.length,
+      plan.video.reduce(
+        (sum, s) => sum + (s.kind === 'clip' ? 1 : s.kind === 'layers' ? s.layers.length : 0),
+        0,
+      ) + plan.audio.length,
     );
   });
 

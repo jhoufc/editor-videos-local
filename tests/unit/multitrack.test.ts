@@ -302,6 +302,8 @@ describe('desempenho do domínio (T10)', () => {
       sourceInUs: 0,
       sourceOutUs: 100_000,
       speed: 1,
+      transform: { scale: 1, x: 0, y: 0 },
+      matte: null,
     }));
     project = { ...project, clips };
     expect(validateProject(project)).toEqual([]);

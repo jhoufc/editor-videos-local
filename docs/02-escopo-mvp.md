@@ -30,3 +30,14 @@ Suporte macOS/Linux, exportações 4K, plugins e formatos adicionais.
 Conta, cloud, upload remoto, colaboração, pagamentos, banco remoto, IA, captura ao vivo, edição multicâmera sincronizada.
 ## Antiescopo
 Não começar efeitos nem multiplataforma antes da prova end-to-end de importar-editar-salvar-exportar.
+## Acréscimos da CARTA 005.2
+Incluídos: fechar lacunas por faixa e em todas as faixas (com intervalo livre), escala e posição do clipe por alças e por campos numéricos, painel de propriedades recolhível. Fora de escopo: rotação, keyframes, máscaras, efeitos, transições, 4K, instalador e autoatualização.
+
+## Acréscimos da CARTA 005.3
+Incluídos: gerenciamento completo de faixas (criar, renomear, reordenar, excluir, remover vazias, mute, ocultar, bloquear), altura e recolhimento, formato do projeto (16:9, 9:16, 1:1, 4:3 e personalizado), guias e tela cheia do monitor. Fora do escopo: efeitos, keyframes, transições avançadas, cor, 3D, máscaras, exportação em lote, 4K obrigatório, instalador, autoatualização e nuvem. Forma de onda real ficou adiada (P-040).
+
+## Acréscimos da CARTA 006
+Incluída a remoção automática de fundo de pessoas, local, em trechos de até 60 s, experimental. Fora do escopo: remoção genérica, seleção manual, pintura de máscaras, rastreamento, fundos gerados, nuvem, modelos pagos, exportação com alfa e lote.
+
+## Acréscimos da CARTA 007
+Incluídas transcrição local de fala por clipe, exportação JSON e legendas editáveis embutidas no MP4. Fora do escopo: tradução, dublagem, clonagem de voz, locutores, karaokê, efeitos 3D, emoções, transcrição remota, publicação automática, SRT e VTT.

@@ -131,7 +131,10 @@ describe('faixas dinâmicas (D-053, CA-0051-01..05)', () => {
     const moved = unwrap(moveTrack(p, high.trackId, 'down'));
     expect(resolvePreview(moved, S)).toMatchObject({ clip: { id: cid(1) } }); // agora A em cima
     const plan = unwrap(buildRenderPlan(moved));
-    expect(plan.video[0]).toMatchObject({ kind: 'clip', clipId: cid(1) });
+    expect(plan.video[0]).toMatchObject({
+      kind: 'layers',
+      layers: [{ clipId: cid(2) }, { clipId: cid(1) }], // de baixo para cima
+    });
     expect(moved.clips).toEqual(p.clips); // clipes intactos
     expect(moveTrack(moved, high.trackId, 'down')).toMatchObject({ error: { code: 'TRACK_EDGE' } });
   });

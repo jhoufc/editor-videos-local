@@ -2,9 +2,9 @@
  * Plano de renderização (CARTA 005, D-043). Representação intermediária, pura e
  * independente de DOM/FFmpeg, construída a partir de um SNAPSHOT do projeto.
  *
- * Mesma semântica da prévia (docs/14):
- * - Imagem: a timeline é fatiada nas bordas dos clipes de vídeo; cada fatia é
- *   resolvida por `resolvePreview` (a MESMA função do monitor) → clipe visível ou preto.
+ * Mesma semântica da prévia (docs/14, docs/19):
+ * - Imagem: a timeline é fatiada nas bordas dos clipes de vídeo; cada fatia é resolvida
+ *   por `resolveLayers` (a MESMA função do monitor) → preto, um clipe ou várias camadas.
  * - Som: cada clipe (de qualquer faixa) cuja mídia tem áudio e cuja faixa tem
  *   ganho > 0 é uma fonte durante todo o seu intervalo — exatamente o conjunto que
  *   `resolveAudioSources` devolve instante a instante.
@@ -15,24 +15,27 @@
  */
 import { fail, ok, type Result } from '../shared/result';
 import { sequenceDurationUs, timelineToSourceUs } from './edit';
-import { resolvePreview, trackGain, videoTracksTopDown } from './preview';
+import { activeMatte, matteIsStale } from './matte';
+import { captionLines, resolveCaptionStyle, type CaptionStyle } from './speech';
+import { resolveLayers, resolvePreview, trackGain, visibleVideoTracksTopDown } from './preview';
 import {
   clipTimelineEndUs,
-  PROJECT_HEIGHT,
-  PROJECT_WIDTH,
   validateProject,
+  type Clip,
   type MediaAsset,
   type Project,
   type Rational,
 } from './project';
 import { frameToUs, nearestFrame, US_PER_SECOND, type Microseconds } from './time';
+import type { ClipTransform } from './transform';
 
 export const EXPORT_SAMPLE_RATE = 48_000;
 
 export interface RenderOutput {
   container: 'mp4';
-  width: typeof PROJECT_WIDTH;
-  height: typeof PROJECT_HEIGHT;
+  /** Sempre as dimensões validadas do projeto, nunca um valor vindo da interface. */
+  width: number;
+  height: number;
   fps: Rational;
   videoCodec: 'libx264';
   pixelFormat: 'yuv420p';
@@ -45,11 +48,11 @@ export interface RenderOutput {
   channels: 2;
 }
 
-export const FULL_HD_PRESET = (fps: Rational): RenderOutput => ({
+export const outputFor = (project: Pick<Project, 'width' | 'height' | 'fps'>): RenderOutput => ({
   container: 'mp4',
-  width: PROJECT_WIDTH,
-  height: PROJECT_HEIGHT,
-  fps,
+  width: project.width,
+  height: project.height,
+  fps: project.fps,
   videoCodec: 'libx264',
   pixelFormat: 'yuv420p',
   crf: 18,
@@ -71,20 +74,26 @@ export interface PlannedMedia {
   needsAudio: boolean;
 }
 
+/** Trecho de um clipe usado em uma fatia. */
+export interface ClipFragment {
+  clipId: string;
+  trackId: string;
+  assetId: string;
+  /** Trecho da mídia original a ler (µs). */
+  sourceStartUs: Microseconds;
+  sourceEndUs: Microseconds;
+  speed: number;
+  /** Mesmo enquadramento aplicado pelo monitor (doc 17). */
+  transform: ClipTransform;
+  /** Lê o resultado com alfa em vez da mídia; `offsetUs` = início do trecho processado. */
+  matte: { resultId: string; offsetUs: Microseconds } | null;
+}
+
 export type VideoSegment =
   | { kind: 'black'; startFrame: number; frames: number }
-  | {
-      kind: 'clip';
-      clipId: string;
-      trackId: string;
-      assetId: string;
-      startFrame: number;
-      frames: number;
-      /** Trecho da mídia original a ler (µs). */
-      sourceStartUs: Microseconds;
-      sourceEndUs: Microseconds;
-      speed: number;
-    };
+  | ({ kind: 'clip'; startFrame: number; frames: number } & ClipFragment)
+  /** Duas ou mais camadas simultâneas, de baixo para cima (D-079). */
+  | { kind: 'layers'; startFrame: number; frames: number; layers: ClipFragment[] };
 
 export interface AudioSegment {
   clipId: string;
@@ -101,6 +110,13 @@ export interface AudioSegment {
   samples: number;
 }
 
+export interface PlannedCaption {
+  startUs: Microseconds;
+  endUs: Microseconds;
+  lines: string[];
+  style: CaptionStyle;
+}
+
 export interface RenderPlan {
   projectId: string;
   output: RenderOutput;
@@ -108,6 +124,10 @@ export interface RenderPlan {
   totalFrames: number;
   totalSamples: number;
   media: PlannedMedia[];
+  /** Legendas embutidas na imagem final, acima de todas as camadas (CARTA 007). */
+  captions: PlannedCaption[];
+  /** Resultados de remoção de fundo que a exportação precisa validar (T19). */
+  mattes: { resultId: string; assetId: string; path: string }[];
   video: VideoSegment[];
   audio: AudioSegment[];
 }
@@ -121,6 +141,29 @@ const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 export function mediaInUse(project: Project): MediaAsset[] {
   const used = new Set(project.clips.map((c) => c.assetId));
   return project.assets.filter((a) => used.has(a.id));
+}
+
+/** Origem medida no início do QUADRO de saída (D-044), dentro de [in, out). */
+function fragmentOf(clip: Clip, startFrame: number, endFrame: number, fps: Rational): ClipFragment {
+  const matte = activeMatte(clip);
+  const sourceStartUs = Math.min(
+    Math.max(timelineToSourceUs(clip, frameToUs(startFrame, fps)), clip.sourceInUs),
+    clip.sourceOutUs - 1,
+  );
+  const sourceEndUs = Math.min(
+    timelineToSourceUs(clip, frameToUs(endFrame, fps)),
+    clip.sourceOutUs,
+  );
+  return {
+    clipId: clip.id,
+    trackId: clip.trackId,
+    assetId: clip.assetId,
+    sourceStartUs,
+    sourceEndUs: Math.max(sourceEndUs, sourceStartUs + 1),
+    speed: clip.speed,
+    transform: clip.transform,
+    matte: matte && { resultId: matte.resultId, offsetUs: matte.rangeStartUs },
+  };
 }
 
 export function buildRenderPlan(project: Project): Result<RenderPlan> {
@@ -138,13 +181,20 @@ export function buildRenderPlan(project: Project): Result<RenderPlan> {
         'Religue em Mídias → "Localizar…" antes de exportar.',
     );
   }
+  // Efeito ligado sem resultado válido bloqueia: nunca sai o fundo original em silêncio (T19).
+  if (project.clips.some((c) => c.matte?.enabled && matteIsStale(c))) {
+    return fail(
+      'EXPORT_MATTE_STALE',
+      'Um clipe com "Remover fundo" mudou de trecho. Reprocesse o clipe ou desligue o efeito.',
+    );
+  }
   const fps = project.fps;
   const totalFrames = nearestFrame(durationUs, fps);
   if (totalFrames < 1) return fail('EXPORT_EMPTY', 'A sequência é curta demais para exportar.');
   const totalSamples = usToSample(durationUs);
 
   // ---- imagem: fatias entre bordas de clipes de vídeo, resolvidas pela prévia ----
-  const videoTrackIds = new Set(videoTracksTopDown(project).map((t) => t.id));
+  const videoTrackIds = new Set(visibleVideoTracksTopDown(project).map((t) => t.id));
   const borders = new Set<number>([0, durationUs]);
   for (const c of project.clips) {
     if (!videoTrackIds.has(c.trackId)) continue;
@@ -160,47 +210,32 @@ export function buildRenderPlan(project: Project): Result<RenderPlan> {
     const endFrame = Math.min(nearestFrame(b, fps), totalFrames);
     const frames = endFrame - startFrame;
     if (frames <= 0) continue;
-    const target = resolvePreview(project, a);
-    const last = video[video.length - 1];
-    if (target.kind === 'missing') {
+    if (resolvePreview(project, a).kind === 'missing') {
       return fail('EXPORT_MEDIA_MISSING', 'Há clipe visível com mídia ausente.');
     }
-    if (target.kind !== 'clip') {
+    const last = video[video.length - 1];
+    const clips = resolveLayers(project, a).map((layer) => layer.clip);
+    if (clips.length === 0) {
       if (last?.kind === 'black') last.frames += frames;
       else video.push({ kind: 'black', startFrame, frames });
       continue;
     }
-    const clip = target.clip;
-    // Origem medida no início do QUADRO de saída (D-044), dentro de [in, out).
-    const frameStartUs = frameToUs(startFrame, fps);
-    const sourceStartUs = Math.min(
-      Math.max(timelineToSourceUs(clip, frameStartUs), clip.sourceInUs),
-      clip.sourceOutUs - 1,
-    );
-    const sourceEndUs = Math.min(
-      timelineToSourceUs(clip, frameToUs(endFrame, fps)),
-      clip.sourceOutUs,
-    );
-    if (
-      last?.kind === 'clip' &&
-      last.clipId === clip.id &&
-      last.startFrame + last.frames === startFrame
-    ) {
-      last.frames += frames; // mesma fatia contínua do mesmo clipe
-      last.sourceEndUs = sourceEndUs;
-      continue;
+    const fragments = clips.map((clip) => fragmentOf(clip, startFrame, endFrame, fps));
+    const previous = last?.kind === 'clip' ? [last] : last?.kind === 'layers' ? last.layers : [];
+    const continues =
+      last?.kind !== 'black' &&
+      last !== undefined &&
+      last.startFrame + last.frames === startFrame &&
+      previous.length === fragments.length &&
+      previous.every((f, i) => f.clipId === fragments[i]!.clipId);
+    if (continues) {
+      last.frames += frames; // mesma fatia contínua das mesmas camadas
+      previous.forEach((f, i) => (f.sourceEndUs = fragments[i]!.sourceEndUs));
+    } else if (fragments.length === 1 && fragments[0]!.matte === null) {
+      video.push({ kind: 'clip', startFrame, frames, ...fragments[0]! });
+    } else {
+      video.push({ kind: 'layers', startFrame, frames, layers: fragments });
     }
-    video.push({
-      kind: 'clip',
-      clipId: clip.id,
-      trackId: clip.trackId,
-      assetId: clip.assetId,
-      startFrame,
-      frames,
-      sourceStartUs,
-      sourceEndUs: Math.max(sourceEndUs, sourceStartUs + 1),
-      speed: clip.speed,
-    });
   }
 
   // ---- som: todas as fontes, independentes da visibilidade ----
@@ -231,7 +266,21 @@ export function buildRenderPlan(project: Project): Result<RenderPlan> {
     });
   }
 
-  const needVideo = new Set(video.flatMap((s) => (s.kind === 'clip' ? [s.assetId] : [])));
+  const fragments = video.flatMap((s) =>
+    s.kind === 'clip' ? [s] : s.kind === 'layers' ? s.layers : [],
+  );
+  const needVideo = new Set(fragments.filter((f) => !f.matte).map((f) => f.assetId));
+  const mattes = new Map<string, { resultId: string; assetId: string; path: string }>();
+  for (const f of fragments) {
+    const asset = assets.get(f.assetId)!;
+    if (f.matte) {
+      mattes.set(f.matte.resultId, {
+        resultId: f.matte.resultId,
+        assetId: f.assetId,
+        path: asset.path,
+      });
+    }
+  }
   const needAudio = new Set(audio.map((s) => s.assetId));
   const media: PlannedMedia[] = mediaInUse(project)
     .filter((a) => needVideo.has(a.id) || needAudio.has(a.id))
@@ -252,11 +301,21 @@ export function buildRenderPlan(project: Project): Result<RenderPlan> {
   }
   return ok({
     projectId: project.id,
-    output: FULL_HD_PRESET(fps),
+    output: outputFor(project),
     durationUs,
     totalFrames,
     totalSamples,
     media,
+    captions: project.captions
+      .filter((c) => c.visible && !c.link?.lost && c.startUs < durationUs)
+      .sort((a, b) => a.startUs - b.startUs)
+      .map((c) => ({
+        startUs: c.startUs,
+        endUs: Math.min(c.endUs, durationUs),
+        lines: captionLines(c.text),
+        style: resolveCaptionStyle(c, project.captionStyle),
+      })),
+    mattes: [...mattes.values()],
     video,
     audio,
   });

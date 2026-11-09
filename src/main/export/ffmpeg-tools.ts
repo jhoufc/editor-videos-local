@@ -63,6 +63,7 @@ export const REQUIRED_FILTERS = [
   'setpts',
   'scale',
   'pad',
+  'overlay',
   'fps',
   'tpad',
   'concat',
@@ -149,7 +150,7 @@ export interface OutputCheck {
 
 /**
  * Valida a sonda (`-show_format -show_streams -count_packets`) do arquivo gerado
- * contra o plano: MP4, H.264 1920×1080 no fps do projeto, quadros = total ± 1,
+ * contra o plano: MP4, H.264 nas dimensões e no fps do projeto, quadros = total ± 1,
  * AAC 48 kHz estéreo e duração dentro da tolerância (D-049).
  */
 export function validateOutputProbe(json: string, plan: RenderPlan): Result<OutputCheck> {

@@ -1,10 +1,12 @@
 /**
  * Composição da prévia a partir do modelo de domínio (sem segundo motor de timeline).
  *
- * Vídeo (D-027): percorre as faixas de vídeo da camada superior (maior `order`)
- * para a inferior; a primeira com clipe no instante decide o quadro. Lacuna na
- * faixa superior deixa ver a inferior; nenhuma → preto. Clipe com mídia ausente
- * na camada visível mostra "mídia ausente" (não é transparente).
+ * Vídeo (D-078): `resolveLayers` devolve TODAS as camadas ativas no instante, de baixo
+ * para cima. Cada uma ocupa só a área da sua transformação; fora dela, a de baixo aparece
+ * e, sem nenhuma, o canvas é preto. Faixa oculta não contribui com imagem (D-071), mas
+ * continua sendo fonte de áudio. `resolvePreview` é a camada superior: define o relógio
+ * da prévia e o estado do monitor. Clipe com mídia ausente não vira camada; se for o
+ * superior, o monitor mostra "mídia ausente".
  *
  * Áudio (D-035, substitui D-028): composição sonora independente da visual. Em
  * cada faixa (vídeo OU áudio) o clipe ativo cuja mídia tem áudio é uma fonte, esteja
@@ -21,6 +23,7 @@
 import { clipAt, nextClipFrom, sequenceDurationUs, timelineToSourceUs } from './edit';
 import { clipTimelineEndUs, type Clip, type MediaAsset, type Project, type Track } from './project';
 import type { Microseconds } from './time';
+import { transformedBox, type Box } from './transform';
 
 export type PreviewTarget =
   | {
@@ -41,9 +44,28 @@ export type PreviewTarget =
   | { kind: 'gap'; nextStartUs: Microseconds | null }
   | { kind: 'end' };
 
+/** Camada visual ativa: a mesma descrição serve à prévia e à exportação. */
+export interface VideoLayer {
+  clip: Clip;
+  asset: MediaAsset;
+  track: Track;
+  sourceUs: Microseconds;
+  clipEndUs: Microseconds;
+  /**
+   * Área ocupada no canvas, em pixels lógicos, pelas dimensões do FFprobe. É nominal: não
+   * considera rotação nem SAR, que prévia e exportação resolvem na própria mídia.
+   */
+  box: Box;
+}
+
 /** Faixas de vídeo da camada superior para a inferior. */
 export function videoTracksTopDown(project: Project): Track[] {
   return project.tracks.filter((t) => t.kind === 'video').sort((a, b) => b.order - a.order);
+}
+
+/** Faixas que contribuem com imagem: a regra de ocultação vale aqui, para prévia e exportação. */
+export function visibleVideoTracksTopDown(project: Project): Track[] {
+  return videoTracksTopDown(project).filter((t) => !t.hidden);
 }
 
 export function audioTracks(project: Project): Track[] {
@@ -55,10 +77,32 @@ function clampedSource(clip: Clip, t: Microseconds): Microseconds {
   return Math.min(Math.max(timelineToSourceUs(clip, t), clip.sourceInUs), clip.sourceOutUs - 1);
 }
 
+/** Camadas ativas em `t`, de baixo para cima (ordem de pintura). */
+export function resolveLayers(project: Project, t: Microseconds): VideoLayer[] {
+  if (t >= sequenceDurationUs(project)) return [];
+  const layers: VideoLayer[] = [];
+  for (const track of visibleVideoTracksTopDown(project)) {
+    const clip = clipAt(project, track.id, t);
+    if (!clip) continue;
+    const asset = project.assets.find((a) => a.id === clip.assetId);
+    if (!asset || asset.status !== 'ready') continue;
+    const aspect = (asset.width ?? project.width) / (asset.height ?? project.height);
+    layers.unshift({
+      clip,
+      asset,
+      track,
+      sourceUs: clampedSource(clip, t),
+      clipEndUs: clipTimelineEndUs(clip),
+      box: transformedBox(aspect, clip.transform, project),
+    });
+  }
+  return layers;
+}
+
 export function resolvePreview(project: Project, t: Microseconds): PreviewTarget {
   if (t >= sequenceDurationUs(project)) return { kind: 'end' };
   let nextStartUs: Microseconds | null = null;
-  for (const track of videoTracksTopDown(project)) {
+  for (const track of visibleVideoTracksTopDown(project)) {
     const clip = clipAt(project, track.id, t);
     if (!clip) {
       const next = nextClipFrom(project, track.id, t);

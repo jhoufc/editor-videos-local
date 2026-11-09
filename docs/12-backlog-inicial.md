@@ -36,3 +36,37 @@
 |---|---|
 | Exportar | Concluído (MP4 Full HD verificado) |
 | Distribuição | Próximo; bloqueado por licença do FFmpeg (P-029) |
+## Estado após CARTA 005.2
+| Épico | Estado |
+|---|---|
+| Lacunas | Implementado; conferência visual pendente |
+| Transformações | Implementado; exportação medida; conferência visual pendente |
+| Interface | Tokens, painel e estados aplicados; conferência visual pendente |
+| Distribuição | Código-fonte no GitHub (D-068); licença do repositório pendente (P-034) |
+
+## Estado após CARTA 005.3
+| Épico | Estado |
+|---|---|
+| Gerenciamento de faixas | Implementado; conferência visual pendente |
+| Altura e recolhimento | Implementado; conferência visual pendente |
+| Formatos do projeto | Implementado; exportação medida; monitor pendente |
+| Guias e tela cheia | Implementados; conferência no app pendente |
+| Forma de onda | Adiada (P-040) |
+
+## Estado após CARTA 005.4
+| Épico | Estado |
+|---|---|
+| Composição em camadas | Implementada; exportação medida; monitor real pendente |
+| Guias inteligentes | Implementadas; conferência visual pendente |
+
+## Estado após CARTA 006
+| Épico | Estado |
+|---|---|
+| Remoção de fundo | Experimental; MP4 verificado; monitor real pendente |
+| Comparação de modelos | Pendente (P-051) |
+
+## Estado após CARTA 007
+| Épico | Estado |
+|---|---|
+| Transcrição | Implementada; IA real verificada; painel pendente de conferência |
+| Legendas | Implementadas; MP4 medido; canvas pendente de conferência |

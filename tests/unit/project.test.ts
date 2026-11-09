@@ -33,7 +33,7 @@ describe('createProject', () => {
       newId: sequentialIds(),
     });
     expect(project).toMatchObject({
-      schemaVersion: 2,
+      schemaVersion: 6,
       name: 'Meu vídeo',
       width: 1920,
       height: 1080,
@@ -161,7 +161,7 @@ describe('validateProject', () => {
       (p: Project) =>
         p.tracks.push({ ...p.tracks[0]!, id: 'eeeeeeee-0000-4000-8000-000000000000' }),
     ],
-    ['resolução diferente', (p: Project) => ((p as { width: number }).width = 1280)],
+    ['resolução ímpar', (p: Project) => ((p as { width: number }).width = 1281)],
   ])('detecta %s', (_label, mutate) => {
     const project = structuredClone(valid());
     mutate(project);

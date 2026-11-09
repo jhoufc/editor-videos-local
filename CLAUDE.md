@@ -2,7 +2,7 @@
 
 ## Identidade e fase
 
-Editor desktop para iniciantes, offline, não destrutivo; objetivo: edição multifaixa e exportação 1080p. Fase: núcleo funcional do MVP concluído (CARTAs 001–005: edição multifaixa e exportação 1080p); próxima: distribuição, bloqueada pela licença do FFmpeg (P-029). Verifique o código; não presuma o relatado.
+Editor desktop para iniciantes, offline, não destrutivo; objetivo: edição multifaixa e exportação no formato do projeto. Fase: núcleo do MVP e ferramentas essenciais implementados (CARTAs 001–007: multifaixa, lacunas, transformações, faixas, formatos, camadas, exportação, remoção de fundo local experimental, transcrição local e legendas); distribuição por código-fonte no GitHub (D-068), sem instalador obrigatório; projeto GPL-3.0-only (D-086), revisão de dependências e pesos em aberto (P-029, P-034, P-052). Verifique o código; não presuma o relatado.
 
 ## Fontes de verdade e ordem de leitura
 
@@ -20,7 +20,7 @@ Editor desktop para iniciantes, offline, não destrutivo; objetivo: edição mul
 - Nunca modificar mídia original; salvar edição como metadados.
 - Renderer sem acesso direto a Node ou sistema de arquivos; Electron com `contextIsolation: true`, `nodeIntegration: false`, sandbox compatível, CSP e IPC por canais específicos com validação no processo principal.
 - Caminhos e argumentos fornecidos pelo usuário devem ser validados; chamar FFmpeg com `spawn` e argumentos separados, nunca interpolar comando de shell.
-- Não baixar codecs nem transmitir arquivos do usuário; manter offline.
+- Não baixar codecs nem pesos pelo app, nem transmitir arquivos do usuário; manter offline. IA só local, em worker separado.
 - Salvar projetos de forma atômica, oferecer tratamento para mídia ausente e impedir exportação parcial apresentada como concluída.
 - Não registrar caminhos sensíveis completos, conteúdo de mídia ou segredos em logs.
 - Nenhum backend remoto, login, pagamentos, nuvem, banco SQL ou webhooks no MVP.

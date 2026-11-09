@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { Clip, MediaAsset } from '../../domain/project';
-import { thumbnailTiles } from '../../domain/thumbnails';
+import { THUMB_TILE_MAX_PER_CLIP, thumbnailTiles } from '../../domain/thumbnails';
 import type { TimelineScale } from '../../domain/timeline-scale';
 import type { ThumbnailStore } from '../thumbnails/thumbnail-store';
 import { THUMB_DISPLAY_PX, type VisibleWindow } from './types';
@@ -13,6 +13,8 @@ interface ThumbnailStripProps {
   store: ThumbnailStore;
   /** Falso durante arrastes: mostra o que já existe sem disparar extrações. */
   requestEnabled: boolean;
+  /** Múltiplo da grade base (ver `thumbStrideFor`). */
+  stride: number;
 }
 
 /** Quadros reais da mídia distribuídos pela largura do clipe (só a parte visível). */
@@ -23,6 +25,7 @@ export const ThumbnailStrip = memo(function ThumbnailStrip({
   visible,
   store,
   requestEnabled,
+  stride,
 }: ThumbnailStripProps) {
   const version = useSyncExternalStore(store.subscribe, store.getVersion);
   const tileWidthPx = useMemo(() => {
@@ -41,6 +44,8 @@ export const ThumbnailStrip = memo(function ThumbnailStrip({
         scale,
         tileWidthPx,
         visible,
+        THUMB_TILE_MAX_PER_CLIP,
+        stride,
       ),
     [
       clip.timelineStartUs,
@@ -50,6 +55,7 @@ export const ThumbnailStrip = memo(function ThumbnailStrip({
       scale,
       tileWidthPx,
       visible,
+      stride,
     ],
   );
 

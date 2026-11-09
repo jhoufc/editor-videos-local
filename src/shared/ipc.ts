@@ -1,5 +1,19 @@
 import type { MediaKind, Project, Rational } from '../domain/project';
 import type { ExportDestination, ExportStartRequest, ExportStatus } from './export';
+import type {
+  TranscribeRequest,
+  TranscribeResult,
+  TranscriptExportRequest,
+  TranscriptionEnvironment,
+  TranscriptionStatus,
+} from './transcription';
+import type {
+  MatteEnvironment,
+  MatteStartRequest,
+  MatteStartResult,
+  MatteStatus,
+  MatteUrlRequest,
+} from './matte';
 import type { Result } from './result';
 
 /** Únicos canais IPC registrados no main. Qualquer outro não tem handler. */
@@ -19,6 +33,15 @@ export const IPC_CHANNELS = {
   recentList: 'claro:recent:list',
   recentOpen: 'claro:recent:open',
   recentRemove: 'claro:recent:remove',
+  matteEnvironment: 'claro:matte:environment',
+  matteLocateModel: 'claro:matte:locate-model',
+  matteStart: 'claro:matte:start',
+  matteCancel: 'claro:matte:cancel',
+  matteUrl: 'claro:matte:url',
+  transcribeEnvironment: 'claro:transcribe:environment',
+  transcribeStart: 'claro:transcribe:start',
+  transcribeCancel: 'claro:transcribe:cancel',
+  transcriptExport: 'claro:transcribe:export-json',
 } as const;
 
 /** Máximo de arquivos por arraste externo (evita importar pastas inteiras por engano). */
@@ -39,6 +62,10 @@ export interface RecentProject {
 
 /** Único canal main → renderer: estado da exportação (somente leitura). */
 export const EXPORT_STATUS_EVENT = 'claro:export:status-changed';
+/** Estado da remoção de fundo (somente leitura). */
+export const MATTE_STATUS_EVENT = 'claro:matte:status-changed';
+/** Estado da transcrição (somente leitura, nunca contém o texto). */
+export const TRANSCRIPTION_STATUS_EVENT = 'claro:transcribe:status-changed';
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
 
@@ -119,6 +146,21 @@ export interface ClaroApi {
   recentRemove(id: string): Promise<Result<boolean>>;
   /** Assina mudanças de estado da exportação; devolve a função para cancelar a assinatura. */
   onExportStatus(listener: (status: ExportStatus) => void): () => void;
+  /** Modelo instalado, codecs e processador de IA disponíveis. */
+  matteEnvironment(): Promise<Result<MatteEnvironment>>;
+  /** Diálogo nativo para instalar os pesos; só aceita o arquivo com o hash esperado. */
+  matteLocateModel(): Promise<Result<boolean | null>>;
+  matteStart(request: MatteStartRequest): Promise<Result<MatteStartResult>>;
+  matteCancel(): Promise<Result<boolean>>;
+  /** URL opaca do resultado, somente depois de conferido. */
+  matteUrl(request: MatteUrlRequest): Promise<Result<ResolveMediaUrlResult>>;
+  onMatteStatus(listener: (status: MatteStatus) => void): () => void;
+  transcribeEnvironment(): Promise<Result<TranscriptionEnvironment>>;
+  transcribeStart(request: TranscribeRequest): Promise<Result<TranscribeResult>>;
+  transcribeCancel(): Promise<Result<boolean>>;
+  /** Diálogo nativo de destino; o renderer só recebe o nome do arquivo. */
+  transcriptExport(request: TranscriptExportRequest): Promise<Result<{ fileName: string } | null>>;
+  onTranscriptionStatus(listener: (status: TranscriptionStatus) => void): () => void;
 }
 
 /** Extensões aceitas na importação (decisão D-005). */

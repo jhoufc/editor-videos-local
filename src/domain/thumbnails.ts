@@ -6,6 +6,9 @@
  *   o primeiro é exatamente o ponto de entrada; nenhum chega ao ponto de saída.
  * - Só ladrilhos que intersectam a janela visível são gerados, até `maxTiles`.
  * - Mover o clipe não muda os tempos de origem; aparar muda (entrada/saída novas).
+ * - `stride` > 1 (faixa mais alta): ladrilhos mais largos, usando só os índices múltiplos.
+ *   Os tempos são um subconjunto da grade base, então aumentar a altura reaproveita o
+ *   cache em vez de extrair quadros novos (T9, T26).
  */
 import { clipTimelineDurationUs, type Clip } from './project';
 import { pxToTime, timeToPx, type TimelineScale } from './timeline-scale';
@@ -27,6 +30,7 @@ export function thumbnailTiles(
   tileWidthPx: number,
   visible?: { startUs: Microseconds; endUs: Microseconds },
   maxTiles = THUMB_TILE_MAX_PER_CLIP,
+  stride = 1,
 ): ThumbnailTile[] {
   const durationUs = clipTimelineDurationUs(clip);
   const clipWidthPx = timeToPx(durationUs, scale);
@@ -34,9 +38,9 @@ export function thumbnailTiles(
   const tileUs = Math.max(1, pxToTime(tileWidthPx, scale));
   const count = Math.ceil(clipWidthPx / tileWidthPx);
   const tiles: ThumbnailTile[] = [];
-  for (let i = 0; i < count && tiles.length < maxTiles; i++) {
+  for (let i = 0; i < count && tiles.length < maxTiles; i += stride) {
     const startUs = clip.timelineStartUs + i * tileUs;
-    const endUs = Math.min(startUs + tileUs, clip.timelineStartUs + durationUs);
+    const endUs = Math.min(startUs + tileUs * stride, clip.timelineStartUs + durationUs);
     if (visible && (endUs <= visible.startUs || startUs >= visible.endUs)) continue;
     const offsetPx = i * tileWidthPx;
     const sourceUs = Math.min(
@@ -46,7 +50,7 @@ export function thumbnailTiles(
     tiles.push({
       index: i,
       offsetPx,
-      widthPx: Math.min(tileWidthPx, clipWidthPx - offsetPx),
+      widthPx: Math.min(tileWidthPx * stride, clipWidthPx - offsetPx),
       sourceUs,
     });
   }

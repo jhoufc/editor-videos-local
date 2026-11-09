@@ -1,6 +1,15 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { ExportStatus } from '../shared/export';
-import { EXPORT_STATUS_EVENT, IPC_CHANNELS, MAX_DROPPED_FILES, type ClaroApi } from '../shared/ipc';
+import {
+  EXPORT_STATUS_EVENT,
+  IPC_CHANNELS,
+  MATTE_STATUS_EVENT,
+  TRANSCRIPTION_STATUS_EVENT,
+  MAX_DROPPED_FILES,
+  type ClaroApi,
+} from '../shared/ipc';
+import type { MatteStatus } from '../shared/matte';
+import type { TranscriptionStatus } from '../shared/transcription';
 
 // Expõe somente métodos específicos; o renderer nunca recebe ipcRenderer.
 const api: ClaroApi = {
@@ -38,6 +47,29 @@ const api: ClaroApi = {
     ipcRenderer.on(EXPORT_STATUS_EVENT, handler);
     return () => {
       ipcRenderer.removeListener(EXPORT_STATUS_EVENT, handler);
+    };
+  },
+  matteEnvironment: () => ipcRenderer.invoke(IPC_CHANNELS.matteEnvironment),
+  matteLocateModel: () => ipcRenderer.invoke(IPC_CHANNELS.matteLocateModel),
+  matteStart: (request) => ipcRenderer.invoke(IPC_CHANNELS.matteStart, request),
+  matteCancel: () => ipcRenderer.invoke(IPC_CHANNELS.matteCancel),
+  matteUrl: (request) => ipcRenderer.invoke(IPC_CHANNELS.matteUrl, request),
+  transcribeEnvironment: () => ipcRenderer.invoke(IPC_CHANNELS.transcribeEnvironment),
+  transcribeStart: (request) => ipcRenderer.invoke(IPC_CHANNELS.transcribeStart, request),
+  transcribeCancel: () => ipcRenderer.invoke(IPC_CHANNELS.transcribeCancel),
+  transcriptExport: (request) => ipcRenderer.invoke(IPC_CHANNELS.transcriptExport, request),
+  onTranscriptionStatus: (listener) => {
+    const handler = (_event: unknown, status: TranscriptionStatus) => listener(status);
+    ipcRenderer.on(TRANSCRIPTION_STATUS_EVENT, handler);
+    return () => {
+      ipcRenderer.removeListener(TRANSCRIPTION_STATUS_EVENT, handler);
+    };
+  },
+  onMatteStatus: (listener) => {
+    const handler = (_event: unknown, status: MatteStatus) => listener(status);
+    ipcRenderer.on(MATTE_STATUS_EVENT, handler);
+    return () => {
+      ipcRenderer.removeListener(MATTE_STATUS_EVENT, handler);
     };
   },
 };

@@ -8,4 +8,10 @@ Mixagem da prévia (D-037). Sem rede. Exige CORS do esquema `claro-media` restri
 ## Sistema de arquivos do SO
 Diálogos para entrada, projeto e destino; permissões herdadas do usuário do SO. Expor apenas operações específicas via preload.
 ## Integrações futuras
-Nenhuma rede, pagamentos, contas, IA, APIs ou uploads no MVP.
+Nenhuma rede, pagamentos, contas, IA remota, APIs ou uploads no MVP.
+
+## ONNX Runtime (local)
+Inferência do RVM em processo separado (`onnxruntime-node`, MIT), só CPU. Sem rede em execução. Pesos instalados pelo usuário e conferidos por SHA-256 (`docs/20`).
+
+## Whisper via FFmpeg (local)
+Filtro `whisper` do FFmpeg, modelo `ggml-small.bin` (MIT), só CPU, sem rede em execução. Requer a compilação full do FFmpeg (`docs/21`).

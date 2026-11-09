@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { aspectLabel } from '../../domain/canvas';
 import { sequenceDurationUs } from '../../domain/edit';
 import type { Project } from '../../domain/project';
 import { formatTimecode, formatUs } from '../../domain/time';
@@ -44,7 +45,7 @@ interface ExportDialogProps {
   onClose(): void;
 }
 
-/** Exportação MP4 Full HD (preset único do MVP, D-046). O renderer não monta comandos. */
+/** Exportação MP4 no formato do projeto (D-046, D-069). O renderer não monta comandos. */
 export function ExportDialog({ project, status, onClose }: ExportDialogProps) {
   const [destination, setDestination] = useState<ExportDestination | null>(null);
   const [replace, setReplace] = useState(false);
@@ -102,7 +103,10 @@ export function ExportDialog({ project, status, onClose }: ExportDialogProps) {
           <dt>Formato</dt>
           <dd>MP4 · vídeo H.264 · áudio AAC 48 kHz estéreo</dd>
           <dt>Resolução</dt>
-          <dd>1920 × 1080 (Full HD, proporção preservada com barras pretas)</dd>
+          <dd data-testid="export-resolution">
+            {project.width} × {project.height} ({aspectLabel(project.width, project.height)}, sem
+            deformar a imagem)
+          </dd>
           <dt>Quadros por segundo</dt>
           <dd>{Number.isInteger(fps) ? fps : fps.toFixed(3)} fps (do projeto)</dd>
           <dt>Duração</dt>

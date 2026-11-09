@@ -11,6 +11,7 @@ import {
   type Ref,
 } from 'react';
 import { magnetStart, sequenceDurationUs, trimLimits } from '../../domain/edit';
+import { emptyRegionAt, isGap, type TimelineGap } from '../../domain/gaps';
 import { planPlacement, type Placement } from '../../domain/placement';
 import { resolvePreview } from '../../domain/preview';
 import {
@@ -23,6 +24,7 @@ import {
   type TrackKind,
 } from '../../domain/project';
 import { formatTimecode, snapToFrame, US_PER_SECOND } from '../../domain/time';
+import { removableEmptyTracks } from '../../domain/tracks';
 import {
   anchoredScrollLeft,
   clampZoom,
@@ -32,11 +34,19 @@ import {
   type TimelineScale,
 } from '../../domain/timeline-scale';
 import { fileNameOf } from '../../shared/paths';
+import { MoreIcon } from '../components/Icons';
+import { PopupMenu, type MenuAnchor } from '../components/PopupMenu';
 import type { PlaybackController } from '../playback/playback-controller';
 import type { ThumbnailStore } from '../thumbnails/thumbnail-store';
+import {
+  DEFAULT_TRACK_VIEW,
+  type TrackView,
+  type TrackViewCommand,
+} from '../workspace/workspace-prefs';
 import type { TrackAudioHandlers, TrackHandlers } from './TrackHeader';
 import type { ClipDragMode, ClipHandlers } from './ClipView';
 import { Playhead } from './Playhead';
+import { CaptionLane } from './CaptionLane';
 import { TimelineRuler } from './TimelineRuler';
 import { TrackRow } from './TrackRow';
 import {
@@ -70,18 +80,29 @@ interface TimelineProps {
   project: Project;
   scale: TimelineScale;
   selectedClipId: string | null;
+  selectedGap: TimelineGap | null;
+  /** Clipe com enquadramento sendo ajustado no monitor. */
+  transformingClipId: string | null;
   controller: PlaybackController;
   thumbs: ThumbnailStore;
   /** Destino de um arraste vindo da biblioteca (controlado pelo App). */
   externalGhost: DropGhost | null;
   apiRef: Ref<TimelineApi>;
   onSelect(clipId: string | null): void;
+  onSelectGap(trackId: string, atUs: number): void;
+  onCloseGap(): void;
   onEdit(edit: TimelineEdit): void;
   onViewportWidth(px: number): void;
   audioHandlers: TrackAudioHandlers;
   trackHandlers: TrackHandlers;
   /** Zoom pedido pela própria timeline (Alt + roda). */
   onZoom(pxPerSecond: number): void;
+  /** Aparência local das faixas deste projeto (só o que difere do padrão). */
+  trackViews: Readonly<Record<string, TrackView>>;
+  onTrackViewCommand(command: TrackViewCommand): void;
+  selectedCaptionId: string | null;
+  onSelectCaption(id: string): void;
+  onCaptionTiming(id: string, startUs: number, endUs: number): void;
 }
 
 const TRAILING_SPACE_US = 5 * US_PER_SECOND;
@@ -97,7 +118,10 @@ export function Timeline(props: TimelineProps) {
   /** Rolagem a aplicar depois que a nova escala for renderizada (zoom com âncora). */
   const pendingScroll = useRef<number | null>(null);
   const [hover, setHover] = useState<{ timeUs: number } | null>(null);
+  const [gapHover, setGapHover] = useState<{ trackId: string; startUs: number } | null>(null);
   const [viewport, setViewport] = useState({ left: 0, width: 800 });
+  const [timelineMenu, setTimelineMenu] = useState<MenuAnchor | null>(null);
+  const closeTimelineMenu = useCallback(() => setTimelineMenu(null), []);
 
   // Estado de arraste: o ref é a fonte síncrona para os handlers (corrige a corrida
   // da CARTA 002 em que um soltar rápido lia um estado ainda não renderizado).
@@ -154,10 +178,15 @@ export function Timeline(props: TimelineProps) {
     [viewport, scale],
   );
   const tracks = useMemo(() => tracksForDisplay(project), [project]);
+  const clipsByTrack = useMemo(
+    () => new Map(tracks.map((t) => [t.id, clipsOfTrack(project, t.id)])),
+    [project, tracks],
+  );
   const assets = useMemo(
     () => new Map<string, MediaAsset>(project.assets.map((a) => [a.id, a])),
     [project.assets],
   );
+  const emptyCount = useMemo(() => removableEmptyTracks(project).length, [project]);
   const topVideoId = tracks.find((t) => t.kind === 'video')?.id;
   const audioIssues = useSyncExternalStore(controller.subscribe, controller.getAudioIssues);
 
@@ -390,7 +419,33 @@ export function Timeline(props: TimelineProps) {
         }
       : null;
 
-  const onLaneDown = useCallback(() => latest.current.onSelect(null), []);
+  // ---- lacunas: derivadas a cada consulta; só as fecháveis reagem ao cursor ----
+  const gapAt = (trackId: string, clientX: number): TimelineGap | null => {
+    const region = emptyRegionAt(latest.current.project, trackId, timeAt(clientX));
+    return isGap(region) ? region : null;
+  };
+  const onLaneDown = useCallback((trackId: string, clientX: number) => {
+    const gap = gapAt(trackId, clientX);
+    if (gap) latest.current.onSelectGap(trackId, gap.startUs);
+    else latest.current.onSelect(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const onLaneHover = useCallback((trackId: string, clientX: number | null) => {
+    const gap = clientX === null || dragRef.current ? null : gapAt(trackId, clientX);
+    setGapHover((current) =>
+      current?.trackId === gap?.trackId && current?.startUs === gap?.startUs
+        ? current
+        : gap && { trackId, startUs: gap.startUs },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const hoveredGap = useMemo(() => {
+    if (!gapHover || drag) return null;
+    const region = emptyRegionAt(project, gapHover.trackId, gapHover.startUs);
+    return isGap(region) ? region : null;
+  }, [gapHover, drag, project]);
+  const selectedClipTrack = project.clips.find((c) => c.id === props.selectedClipId)?.trackId;
+  const { selectedGap, onCloseGap } = props;
 
   // ---- zoom com Alt + roda, mantendo o instante sob o cursor ----
   useEffect(() => {
@@ -430,12 +485,20 @@ export function Timeline(props: TimelineProps) {
       layerHint={
         track.kind === 'video' ? (track.id === topVideoId ? 'camada superior' : 'abaixo') : null
       }
-      clips={clipsOfTrack(project, track.id)}
+      clips={clipsByTrack.get(track.id) ?? NO_CLIPS}
       assets={assets}
       scale={scale}
       contentPx={contentPx}
       selectedClipId={props.selectedClipId}
       movingClipId={drag?.mode === 'move' && drag.moved ? drag.clipId : null}
+      transformingClipId={props.transformingClipId}
+      active={track.id === (selectedGap?.trackId ?? selectedClipTrack)}
+      gapHover={
+        hoveredGap?.trackId === track.id && hoveredGap.startUs !== selectedGap?.startUs
+          ? hoveredGap
+          : null
+      }
+      gapSelected={selectedGap?.trackId === track.id ? selectedGap : null}
       trim={
         trim?.clipId && project.clips.some((c) => c.id === trim.clipId && c.trackId === track.id)
           ? trim
@@ -451,8 +514,13 @@ export function Timeline(props: TimelineProps) {
       trackHandlers={props.trackHandlers}
       canMoveUp={tracks.filter((t) => t.kind === track.kind)[0]?.id !== track.id}
       canMoveDown={tracks.filter((t) => t.kind === track.kind).at(-1)?.id !== track.id}
+      height={(props.trackViews[track.id] ?? DEFAULT_TRACK_VIEW).height}
+      collapsed={(props.trackViews[track.id] ?? DEFAULT_TRACK_VIEW).collapsed}
+      emptyCount={emptyCount}
       laneRef={laneRef}
       onLaneDown={onLaneDown}
+      onLaneHover={onLaneHover}
+      onCloseGap={onCloseGap}
     />
   );
   const videoTracks = tracks.filter((t) => t.kind === 'video');
@@ -481,7 +549,55 @@ export function Timeline(props: TimelineProps) {
                 >
                   + Áudio
                 </button>
+                <button
+                  aria-label="Opções das faixas"
+                  aria-haspopup="menu"
+                  aria-expanded={timelineMenu !== null}
+                  title="Opções das faixas"
+                  data-testid="timeline-menu"
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setTimelineMenu((open) =>
+                      open ? null : { left: r.left, top: r.top, bottom: r.bottom },
+                    );
+                  }}
+                >
+                  <MoreIcon />
+                </button>
               </span>
+              {timelineMenu && (
+                <PopupMenu
+                  anchor={timelineMenu}
+                  label="Opções das faixas"
+                  onClose={closeTimelineMenu}
+                  items={[
+                    {
+                      label: 'Recolher todas',
+                      disabled: tracks.length === 0,
+                      onSelect: () => props.onTrackViewCommand('collapse-all'),
+                    },
+                    {
+                      label: 'Expandir todas',
+                      disabled: tracks.length === 0,
+                      onSelect: () => props.onTrackViewCommand('expand-all'),
+                    },
+                    {
+                      label: 'Restaurar alturas',
+                      disabled: tracks.length === 0,
+                      onSelect: () => props.onTrackViewCommand('reset-heights'),
+                    },
+                    {
+                      label: `Remover faixas vazias (${emptyCount})`,
+                      danger: true,
+                      separatorBefore: true,
+                      disabled: emptyCount === 0,
+                      title: emptyCount === 0 ? 'Não há faixas vazias para remover.' : undefined,
+                      testId: 'remove-empty-tracks',
+                      onSelect: () => props.trackHandlers.onRemoveEmpty(),
+                    },
+                  ]}
+                />
+              )}
             </div>
             <TimelineRuler
               scale={scale}
@@ -491,6 +607,17 @@ export function Timeline(props: TimelineProps) {
               onHover={onRulerHover}
             />
           </div>
+          {project.captions.length > 0 && (
+            <CaptionLane
+              captions={project.captions}
+              scale={scale}
+              contentPx={contentPx}
+              fps={project.fps}
+              selectedId={props.selectedCaptionId}
+              onSelect={props.onSelectCaption}
+              onCommit={props.onCaptionTiming}
+            />
+          )}
           {newGhost?.newTrack === 'video' && (
             <NewTrackGhostRow ghost={newGhost} scale={scale} contentPx={contentPx} kind="video" />
           )}
@@ -543,6 +670,7 @@ export function Timeline(props: TimelineProps) {
 }
 
 const ZOOM_STEP = 1.2;
+const NO_CLIPS: Clip[] = [];
 
 /** Fantasma do destino a partir do plano de posicionamento (D-054). */
 export function ghostFor(
@@ -599,7 +727,7 @@ function NewTrackGhostRow({
   return (
     <div className={`track-row ghost-row ${kind}`} data-testid="new-track-ghost">
       <div className="track-header">
-        <span className={`track-kind ${kind}`}>{kind === 'video' ? 'VÍDEO' : 'ÁUDIO'}</span>
+        <span className={`track-kind ${kind}`}>{kind === 'video' ? 'V' : 'A'}</span>
         <span className="track-name">Nova faixa</span>
       </div>
       <div className={`track-lane ${kind} drop-ok`} style={{ width: `${contentPx}px` }}>

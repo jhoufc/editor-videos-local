@@ -23,6 +23,25 @@ Entregas: revisão licença/codecs, instalador, verificações offline, hardware
 - Próximo: F3 — exportação MP4 1080p seguindo `docs/14` (CARTA 005).
 ## Estado atual (CARTA 005, 2026-11-04)
 - F3 concluída: exportação MP4 1080p H.264/AAC com progresso, cancelamento, verificação e publicação segura; núcleo funcional do MVP completo (importar → editar → exportar).
-- Próximo: F4 — distribuição, bloqueada por P-029 (licença do FFmpeg).
+- Próximo: F4 — distribuição (revisto pela D-068).
+## Estado atual (CARTA 005.2, 2026-11-06)
+- Ferramentas essenciais: lacunas, escala e posição (monitor, painel, persistência e exportação medida no MP4) e refino da interface. Conferência visual e E2E pendentes (P-035).
+- Distribuição: código-fonte no GitHub, sem instalador obrigatório (D-068). Antes de publicar: P-034. Próximo sugerido: homologar a interface e preparar o repositório público.
 ## Regras de execução por IA
 Ler CLAUDE.md e documentos antes de cada etapa; não avançar fase com falhas; registrar decisões no docs/13; executar testes e atualizar documentação.
+
+## Estado atual (CARTA 005.3, 2026-11-06)
+- Faixas, altura, formatos, guias e tela cheia implementados. Lógica e exportação medidas no MP4; interface não aberta pela IA (P-039). Forma de onda adiada (P-040).
+- Próximo sugerido: homologar a interface das CARTAS 005.2 e 005.3 e preparar o repositório público (P-034).
+
+## Estado atual (CARTA 005.4, 2026-11-06)
+- Composição em camadas na prévia e na exportação, com guias e encaixe de centro. Exportação medida em pixels do MP4; monitor real e E2E pendentes (P-045).
+- Próximo sugerido: homologar no app as CARTAS 005.2 a 005.4 e preparar o repositório público (P-034).
+
+## Estado atual (CARTA 006, 2026-11-06)
+- Remoção de fundo local, experimental: inferência e exportação verificadas com vídeo real; monitor real pendente (P-049), qualidade avaliada em um vídeo (P-050).
+- Próximo sugerido: homologar no app as CARTAS 005.2 a 006; depois, CARTA 006.1 de qualidade.
+
+## Estado atual (CARTA 007, 2026-11-08)
+- Transcrição local e legendas: IA real e MP4 verificados; interface não aberta pela IA (P-054).
+- Próximo sugerido: homologar no app as CARTAS 005.2 a 007 antes de novas funções.

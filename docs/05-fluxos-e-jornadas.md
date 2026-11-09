@@ -35,3 +35,41 @@ Mídia: importando -> pronta / inválida / ausente.
 Exportação: ociosa -> preparando -> processando -> concluída / falha / cancelada.
 ## Exceções
 Caminho inacessível, arquivo corrompido, mídia sem trilha de vídeo, FFmpeg ausente, espaço insuficiente e timestamps inconsistentes geram mensagens claras.
+## Fechar lacuna e enquadrar (CARTA 005.2)
+1. Passar o mouse entre dois clipes mostra a lacuna e sua duração; clicar seleciona.
+2. "Fechar lacuna" (na lacuna, na barra ou no painel) ou Delete aproxima os clipes seguintes da faixa. "Fechar em todas as faixas" exige intervalo livre e confirma quando move outras faixas.
+3. Selecionar um clipe de vídeo, pausar com o playhead sobre ele e arrastar a imagem ou um canto no monitor; ou digitar escala e posição no painel.
+4. "Centralizar" e "Restaurar" voltam ao padrão. Ctrl+Z desfaz cada ação. Salvar, reabrir e exportar mantêm o enquadramento.
+
+## Organizar faixas e formato (CARTA 005.3)
+1. Usuário escolhe o formato em "Formato" na barra superior; com clipes na timeline, confirma o aviso de enquadramento.
+2. Ajusta altura pela alça do cabeçalho ou recolhe faixas; o tempo dos clipes não muda.
+3. Usa mute, ocultar e bloquear no cabeçalho, e o menu `⋯` ou o botão direito para as demais ações.
+4. Remove faixas vazias pelo menu; Ctrl+Z desfaz a operação inteira.
+5. Liga guias no monitor ou com G; elas não vão para o vídeo.
+6. Assiste em tela cheia com o botão ou F; Esc volta ao editor no mesmo ponto.
+7. Exporta no formato do projeto.
+
+## Compor vídeos e centralizar (CARTA 005.4)
+1. Usuário coloca dois vídeos em faixas diferentes, sobrepostos no tempo.
+2. Seleciona o superior na timeline e reduz a escala: o inferior aparece ao redor.
+3. Com o vídeo pausado, arrasta a imagem; perto dos centros, a linha aparece e a imagem encaixa. Alt move livremente; Esc cancela.
+4. Solta: uma entrada no histórico.
+5. Salva, reabre e exporta: o MP4 traz a mesma composição.
+
+## Remover fundo (CARTA 006)
+1. Usuário corta um trecho de até 60 s e seleciona o clipe.
+2. No painel de propriedades, aciona "Remover fundo…".
+3. Se preciso, instala o modelo por "Localizar modelo…".
+4. Processa, acompanha o progresso e pode cancelar.
+5. Vê a pessoa sobre a faixa de baixo; "Fundo removido" liga e desliga.
+6. Salva e exporta; se o resultado sumiu, reprocessa ou desliga o efeito.
+
+## Transcrever e legendar (CARTA 007)
+1. Usuário seleciona um clipe e abre a aba Transcrição.
+2. Escolhe o idioma e transcreve; pode cancelar.
+3. Clica nos horários para navegar e corrige o texto.
+4. Exporta JSON e gera legendas.
+5. Clica na legenda no monitor, arrasta, redimensiona ou edita com duplo clique.
+6. Ajusta tempos na faixa de legendas e o visual em Propriedades.
+7. Salva e exporta o MP4 com as legendas embutidas.
