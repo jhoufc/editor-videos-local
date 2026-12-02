@@ -8,7 +8,13 @@ import {
   type Rational,
   type Track,
 } from './project';
-import { defaultCaptionStyle, type Caption, type CaptionStyle, type Transcript } from './speech';
+import {
+  defaultCaptionStyle,
+  STYLE_EFFECT_DEFAULTS,
+  type Caption,
+  type CaptionStyle,
+  type Transcript,
+} from './speech';
 import { DEFAULT_TRANSFORM, type ClipTransform } from './transform';
 
 /** Formato persistido. O status da mídia é gravado, mas sempre recalculado ao abrir. */
@@ -70,6 +76,19 @@ const MIGRATIONS: Record<number, (raw: Raw) => Raw> = {
     transcripts: raw.transcripts ?? [],
     captions: raw.captions ?? [],
     captionStyle: raw.captionStyle ?? defaultCaptionStyle(Number(raw.width), Number(raw.height)),
+  }),
+  // 6 → 7: todo texto existente é legenda; o estilo padrão ganha os efeitos desligados.
+  6: (raw) => ({
+    ...raw,
+    schemaVersion: 7,
+    captions: Array.isArray(raw.captions)
+      ? raw.captions.map((c) =>
+          isObject(c) && c.kind === undefined ? { ...c, kind: 'caption' } : c,
+        )
+      : raw.captions,
+    captionStyle: isObject(raw.captionStyle)
+      ? { ...STYLE_EFFECT_DEFAULTS, ...raw.captionStyle }
+      : raw.captionStyle,
   }),
 };
 

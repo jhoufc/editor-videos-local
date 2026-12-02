@@ -29,7 +29,19 @@ interface TransformGizmoProps {
 }
 
 const percent = (value: number, total: number) => (value / total) * 100;
-const clampPercent = (value: number) => Math.min(100, Math.max(0, value));
+/**
+ * Alça na quina real da imagem, inclusive fora do formato; só fica presa à borda VISÍVEL do
+ * monitor (`.screen`, contêiner de consulta), para continuar alcançável quando a imagem
+ * passa da tela. O canvas é centralizado: a tela vai de 50% − 50cq até 50% + 50cq.
+ */
+const HANDLE_INSET_PX = 7;
+const clampToScreen = (percent: number, axis: 'x' | 'y') => {
+  const unit = axis === 'x' ? 'cqw' : 'cqh';
+  return (
+    `clamp(calc(50% - 50${unit} + ${HANDLE_INSET_PX}px), ${percent}%, ` +
+    `calc(50% + 50${unit} - ${HANDLE_INSET_PX}px))`
+  );
+};
 
 /**
  * Caixa de transformação do clipe visível (T10). É só uma interface sobre o domínio:
@@ -146,8 +158,8 @@ export function TransformGizmo({
   };
 
   const handlePosition = (corner: Corner) => ({
-    left: `${clampPercent(corner.endsWith('e') ? left + width : left)}%`,
-    top: `${clampPercent(corner.startsWith('s') ? top + height : top)}%`,
+    left: clampToScreen(corner.endsWith('e') ? left + width : left, 'x'),
+    top: clampToScreen(corner.startsWith('s') ? top + height : top, 'y'),
   });
 
   return (

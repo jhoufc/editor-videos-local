@@ -86,12 +86,32 @@ export const transcriptText = (t: Pick<Transcript, 'segments'>) =>
 
 /** Fontes do sistema, as mesmas para Chromium e FFmpeg; nenhuma é distribuída pelo projeto. */
 export const CAPTION_FONTS = [
-  { id: 'arial', label: 'Arial', css: 'Arial', file: 'arial.ttf' },
-  { id: 'verdana', label: 'Verdana', css: 'Verdana', file: 'verdana.ttf' },
-  { id: 'tahoma', label: 'Tahoma', css: 'Tahoma', file: 'tahoma.ttf' },
-  { id: 'segoe', label: 'Segoe UI', css: 'Segoe UI', file: 'segoeui.ttf' },
-  { id: 'georgia', label: 'Georgia', css: 'Georgia', file: 'georgia.ttf' },
-  { id: 'impact', label: 'Impact', css: 'Impact', file: 'impact.ttf' },
+  { id: 'arial', label: 'Arial', css: 'Arial', weight: 400, file: 'arial.ttf' },
+  { id: 'arial-bold', label: 'Arial Negrito', css: 'Arial', weight: 700, file: 'arialbd.ttf' },
+  { id: 'arial-black', label: 'Arial Black', css: 'Arial Black', weight: 900, file: 'ariblk.ttf' },
+  { id: 'verdana', label: 'Verdana', css: 'Verdana', weight: 400, file: 'verdana.ttf' },
+  {
+    id: 'verdana-bold',
+    label: 'Verdana Negrito',
+    css: 'Verdana',
+    weight: 700,
+    file: 'verdanab.ttf',
+  },
+  { id: 'tahoma', label: 'Tahoma', css: 'Tahoma', weight: 400, file: 'tahoma.ttf' },
+  { id: 'segoe', label: 'Segoe UI', css: 'Segoe UI', weight: 400, file: 'segoeui.ttf' },
+  {
+    id: 'segoe-bold',
+    label: 'Segoe UI Negrito',
+    css: 'Segoe UI',
+    weight: 700,
+    file: 'segoeuib.ttf',
+  },
+  { id: 'trebuchet', label: 'Trebuchet', css: 'Trebuchet MS', weight: 400, file: 'trebuc.ttf' },
+  { id: 'georgia', label: 'Georgia', css: 'Georgia', weight: 400, file: 'georgia.ttf' },
+  { id: 'times', label: 'Times New Roman', css: 'Times New Roman', weight: 400, file: 'times.ttf' },
+  { id: 'courier', label: 'Courier New', css: 'Courier New', weight: 400, file: 'cour.ttf' },
+  { id: 'comic', label: 'Comic Sans', css: 'Comic Sans MS', weight: 400, file: 'comic.ttf' },
+  { id: 'impact', label: 'Impact', css: 'Impact', weight: 400, file: 'impact.ttf' },
 ] as const;
 export type CaptionFontId = (typeof CAPTION_FONTS)[number]['id'];
 export type CaptionAlign = 'left' | 'center' | 'right';
@@ -109,6 +129,16 @@ export interface CaptionStyle {
   /** Âncora em fração do canvas (0–1): independe do tamanho da janela. */
   x: number;
   y: number;
+  /** Falso = só o contorno (letra vazada); exige contorno maior que 0 para aparecer. */
+  fill: boolean;
+  /** Caixa atrás de cada linha, do tamanho da própria linha mais a margem. */
+  box: boolean;
+  boxColor: string;
+  /** 0–100. */
+  boxOpacity: number;
+  boxPadding: number;
+  /** Sombra preta deslocada, sem desfoque: igual na prévia e na exportação. */
+  shadow: boolean;
 }
 
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -123,7 +153,28 @@ const STYLE_CHECKS: { [K in keyof CaptionStyle]: (v: unknown) => boolean } = {
   align: (v) => v === 'left' || v === 'center' || v === 'right',
   x: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1,
   y: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1,
+  fill: (v) => typeof v === 'boolean',
+  box: (v) => typeof v === 'boolean',
+  boxColor: (v) => typeof v === 'string' && COLOR_RE.test(v),
+  boxOpacity: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 100,
+  boxPadding: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 200,
+  shadow: (v) => typeof v === 'boolean',
 };
+
+/** Estilo novo herda daqui o que não informar (migração 6 → 7 e modelos). */
+export const STYLE_EFFECT_DEFAULTS = {
+  fill: true,
+  box: false,
+  boxColor: '#000000',
+  boxOpacity: 70,
+  boxPadding: 12,
+  shadow: false,
+} as const;
+
+export const SHADOW_COLOR = '#000000';
+export const SHADOW_OPACITY = 0.6;
+/** Deslocamento da sombra, proporcional à fonte. */
+export const shadowOffset = (fontSize: number) => Math.max(2, Math.round(fontSize * 0.05));
 
 export function isValidStyleChange(value: unknown): value is Partial<CaptionStyle> {
   if (!isObject(value)) return false;
@@ -147,6 +198,126 @@ export function defaultCaptionStyle(width: number, height: number): CaptionStyle
     align: 'center',
     x: 0.5,
     y: 0.85,
+    ...STYLE_EFFECT_DEFAULTS,
+  };
+}
+
+/** Modelos de texto (D-098): só valores de estilo; o texto e a posição ficam com o usuário. */
+export const TEXT_TEMPLATES = [
+  {
+    id: 'classic',
+    label: 'Título clássico',
+    scale: 0.09,
+    style: { fontId: 'arial-black', color: '#ffffff', outlineColor: '#000000', outline: 0.06 },
+  },
+  {
+    id: 'highlight',
+    label: 'Destaque amarelo',
+    scale: 0.1,
+    style: {
+      fontId: 'impact',
+      color: '#ffd400',
+      outlineColor: '#000000',
+      outline: 0.07,
+      shadow: true,
+    },
+  },
+  {
+    id: 'black-box',
+    label: 'Caixa preta',
+    scale: 0.07,
+    style: {
+      fontId: 'arial-bold',
+      color: '#ffffff',
+      outline: 0,
+      box: true,
+      boxColor: '#000000',
+      boxOpacity: 75,
+    },
+  },
+  {
+    id: 'color-band',
+    label: 'Faixa colorida',
+    scale: 0.07,
+    style: {
+      fontId: 'segoe-bold',
+      color: '#ffffff',
+      outline: 0,
+      box: true,
+      boxColor: '#e63946',
+      boxOpacity: 100,
+    },
+  },
+  {
+    id: 'hollow',
+    label: 'Contorno vazado',
+    scale: 0.1,
+    style: {
+      fontId: 'arial-black',
+      color: '#ffffff',
+      outlineColor: '#ffffff',
+      outline: 0.035,
+      fill: false,
+    },
+  },
+  {
+    id: 'serif',
+    label: 'Clássico serifado',
+    scale: 0.08,
+    style: { fontId: 'georgia', color: '#ffffff', outline: 0, shadow: true },
+  },
+  {
+    id: 'typewriter',
+    label: 'Máquina de escrever',
+    scale: 0.06,
+    style: {
+      fontId: 'courier',
+      color: '#111111',
+      outline: 0,
+      box: true,
+      boxColor: '#ffffff',
+      boxOpacity: 90,
+    },
+  },
+] as const;
+export type TextTemplateId = (typeof TEXT_TEMPLATES)[number]['id'];
+
+/** Estilo completo de um modelo para o formato atual, preservando posição e alinhamento. */
+export function templateStyle(
+  templateId: TextTemplateId,
+  canvas: { width: number; height: number },
+  keep: Pick<CaptionStyle, 'x' | 'y' | 'align'> = { x: 0.5, y: 0.5, align: 'center' },
+): CaptionStyle {
+  const template = TEXT_TEMPLATES.find((t) => t.id === templateId)!;
+  const t = template.style as {
+    fontId: CaptionFontId;
+    color: string;
+    outlineColor?: string;
+    outline: number;
+    fill?: boolean;
+    box?: boolean;
+    boxColor?: string;
+    boxOpacity?: number;
+    shadow?: boolean;
+  };
+  const fontSize = Math.min(
+    MAX_CAPTION_FONT,
+    Math.max(MIN_CAPTION_FONT, Math.round(Math.min(canvas.width, canvas.height) * template.scale)),
+  );
+  return {
+    ...STYLE_EFFECT_DEFAULTS,
+    ...keep,
+    fontId: t.fontId,
+    fontSize,
+    color: t.color,
+    outlineColor: t.outlineColor ?? '#000000',
+    outlineWidth: Math.min(MAX_CAPTION_OUTLINE, Math.round(fontSize * t.outline)),
+    fill: t.fill ?? true,
+    box: t.box ?? false,
+    boxColor: t.boxColor ?? STYLE_EFFECT_DEFAULTS.boxColor,
+    boxOpacity: t.boxOpacity ?? STYLE_EFFECT_DEFAULTS.boxOpacity,
+    boxPadding: Math.round(fontSize * 0.22),
+    shadow: t.shadow ?? false,
   };
 }
 
@@ -162,8 +333,12 @@ export interface CaptionLink {
   lost: boolean;
 }
 
+/** `caption` vem da fala; `title` é texto livre (título), com estilo completo e sem vínculo. */
+export type TextKind = 'caption' | 'title';
+
 export interface Caption {
   id: string;
+  kind: TextKind;
   /** Pode ter quebras de linha explícitas: nunca há quebra automática ao exibir. */
   text: string;
   /** Tempo global da sequência, em µs. */
@@ -191,6 +366,7 @@ export const captionLines = (text: string) => text.split('\n');
 export const isValidCaption = (c: unknown): c is Caption =>
   isObject(c) &&
   isId(c.id) &&
+  (c.kind === 'caption' || c.kind === 'title') &&
   isText(c.text) &&
   captionLines(c.text).length <= MAX_CAPTION_LINES &&
   isTime(c.startUs) &&

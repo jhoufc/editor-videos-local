@@ -19,7 +19,9 @@ import {
 import { formatLabel } from '../domain/canvas';
 import { setClipMatte, setMatteEnabled } from '../domain/background-removal';
 import {
+  addTitle,
   addTranscript,
+  applyTextTemplate,
   captionsLinkedTo,
   editSegmentText,
   generateCaptions,
@@ -71,6 +73,8 @@ import type { OpenProjectResult } from '../shared/ipc';
 import type { Result } from '../shared/result';
 import { ExportDialog, useExportStatus } from './components/ExportDialog';
 import { CaptionPanel, type CaptionPanelHandlers } from './components/CaptionPanel';
+import { PopupMenu, type MenuAnchor } from './components/PopupMenu';
+import { TEXT_TEMPLATES, type TextTemplateId } from '../domain/speech';
 import { MatteDialog } from './components/MatteDialog';
 import { TranscriptPanel, type TranscriptHandlers } from './components/TranscriptPanel';
 import { IDLE_TRANSCRIPTION, type TranscriptionStatus } from '../shared/transcription';
@@ -128,6 +132,8 @@ export function App() {
   const [matteStatus, setMatteStatus] = useState<MatteStatus>(IDLE_MATTE_STATUS);
   useEffect(() => window.claro.onMatteStatus(setMatteStatus), []);
   const [sideTab, setSideTab] = useState<'properties' | 'transcript'>('properties');
+  const [textMenu, setTextMenu] = useState<MenuAnchor | null>(null);
+  const closeTextMenu = useCallback(() => setTextMenu(null), []);
   const [transcriptionStatus, setTranscriptionStatus] =
     useState<TranscriptionStatus>(IDLE_TRANSCRIPTION);
   useEffect(() => window.claro.onTranscriptionStatus(setTranscriptionStatus), []);
@@ -712,8 +718,28 @@ export function App() {
       if (project) apply(unlinkCaption(project, id), null);
     },
     onRemove(id) {
-      if (project) apply(removeCaption(project, id), 'Legenda excluída (Ctrl+Z desfaz).');
+      if (project) apply(removeCaption(project, id), 'Excluído (Ctrl+Z desfaz).');
     },
+    onTemplate(id, templateId) {
+      if (project) apply(applyTextTemplate(project, id, templateId), null);
+    },
+  };
+
+  /** Texto livre no playhead, já selecionado para editar (D-098). */
+  const addText = (templateId: TextTemplateId) => {
+    if (!project) return;
+    const result = addTitle(project, templateId, controller.getSnapshot().timeUs);
+    if (!result.ok) return apply(result, null);
+    controller.pause();
+    if (
+      apply(
+        { ok: true, value: result.value.project },
+        'Texto adicionado: dê duplo clique nele no monitor para escrever.',
+      )
+    ) {
+      dispatch({ type: 'selectCaption', captionId: result.value.id });
+      setSideTab('properties');
+    }
   };
 
   const startTranscription = async (language: string) => {
@@ -1118,6 +1144,32 @@ export function App() {
             >
               Fechar lacuna
             </button>
+            <button
+              aria-haspopup="menu"
+              aria-expanded={textMenu !== null}
+              title="Adicionar texto ou título a partir de um modelo"
+              data-testid="add-text"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setTextMenu((open) =>
+                  open ? null : { left: r.left, top: r.top, bottom: r.bottom },
+                );
+              }}
+            >
+              + Texto
+            </button>
+            {textMenu && (
+              <PopupMenu
+                anchor={textMenu}
+                label="Modelos de texto"
+                onClose={closeTextMenu}
+                items={TEXT_TEMPLATES.map((t) => ({
+                  label: t.label,
+                  testId: `text-template-${t.id}`,
+                  onSelect: () => addText(t.id),
+                }))}
+              />
+            )}
             <span className="separator" />
             <button
               onClick={() => undoEdit()}

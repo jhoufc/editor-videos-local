@@ -37,7 +37,7 @@ Pixels CSS nunca são persistidos: o arraste converte o movimento na tela pela l
 - A transformação é aplicada à imagem real pelo controlador de reprodução, com ou sem controles visíveis.
 - A caixa de transformação aparece com o clipe **selecionado**, **visível no playhead** e o vídeo **pausado**. Durante a reprodução ela não existe, então nenhuma interação começa por acidente.
 - Arrastar a imagem posiciona; arrastar um canto escala pela distância ao centro da imagem, mantendo a proporção. Esc ou perda de foco cancelam.
-- As alças ficam presas às bordas do canvas: com a imagem maior que o quadro, continuam alcançáveis.
+- As alças ficam na quina real da imagem, mesmo fora do formato, e só param na borda visível do monitor, para continuarem alcançáveis (D-099).
 - Durante o arraste só muda o estilo do `<video>`: sem histórico, seek, grafo de áudio ou processo FFmpeg.
 
 ## 5. Comportamento da exportação

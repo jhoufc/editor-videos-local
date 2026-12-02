@@ -30,6 +30,10 @@ Transcreve a fala de um clipe no seu computador, exporta JSON e gera legendas ed
 - Referência medida: Ryzen 5 5600G, só CPU, cerca de 4× o tempo real e 836 MB de RAM.
 - O texto é uma sugestão da IA: revise antes de publicar. Veja `docs/21-transcricao-e-legendas-automaticas.md`.
 
+## Textos e títulos
+
+Botão **+ Texto**: 7 modelos (título, destaque, caixa, faixa, vazado, serifado, máquina de escrever), com fonte, cor, contorno, só contorno, fundo e sombra, editáveis no monitor e embutidos no MP4. Veja `docs/21`.
+
 ## Licença
 
 GPL-3.0-only. O FFmpeg e os pesos do modelo não são distribuídos neste repositório.

@@ -292,7 +292,7 @@ describe('compatibilidade com projetos da CARTA 001 (CA-002-09)', () => {
     // Migrações 1 → 3: só schemaVersion, Track.volume e Clip.transform padrão são acrescentados.
     const migrated = {
       ...original,
-      schemaVersion: 6,
+      schemaVersion: 7,
       transcripts: [],
       captions: [],
       captionStyle: expect.objectContaining({ fontId: 'arial' }),

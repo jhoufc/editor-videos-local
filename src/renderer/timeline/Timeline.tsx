@@ -607,17 +607,22 @@ export function Timeline(props: TimelineProps) {
               onHover={onRulerHover}
             />
           </div>
-          {project.captions.length > 0 && (
-            <CaptionLane
-              captions={project.captions}
-              scale={scale}
-              contentPx={contentPx}
-              fps={project.fps}
-              selectedId={props.selectedCaptionId}
-              onSelect={props.onSelectCaption}
-              onCommit={props.onCaptionTiming}
-            />
-          )}
+          {(['title', 'caption'] as const).map((kind) => {
+            const items = project.captions.filter((c) => c.kind === kind);
+            return items.length === 0 ? null : (
+              <CaptionLane
+                key={kind}
+                kind={kind}
+                captions={items}
+                scale={scale}
+                contentPx={contentPx}
+                fps={project.fps}
+                selectedId={props.selectedCaptionId}
+                onSelect={props.onSelectCaption}
+                onCommit={props.onCaptionTiming}
+              />
+            );
+          })}
           {newGhost?.newTrack === 'video' && (
             <NewTrackGhostRow ghost={newGhost} scale={scale} contentPx={contentPx} kind="video" />
           )}

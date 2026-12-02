@@ -251,3 +251,13 @@ Status honesto: IA real e MP4 verificados; o app não foi aberto pela IA.
 | CA-007-24 | Compatibilidade | OK — migração 5→6 |
 | CA-007-25 | Qualidade técnica | Typecheck, lint, formatação, build, unitários, integração e transcrição real OK; E2E não executado |
 | CA-007-26 | Fluxo completo | Parcial: sem interface, em vídeo real; app pendente |
+
+## Textos livres (D-098) e alças (D-099)
+
+| Item | Estado |
+|---|---|
+| Adicionar texto por modelo | Lógica OK; interface pendente |
+| Só contorno, caixa e sombra no MP4 | OK — pixels medidos |
+| 7 modelos exportam | OK |
+| Prévia igual ao MP4 | Pela mesma geometria; não vista no app |
+| Alças acompanham a imagem fora do formato | Implementado; não visto no app |

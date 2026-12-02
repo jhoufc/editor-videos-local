@@ -308,7 +308,10 @@ export function buildRenderPlan(project: Project): Result<RenderPlan> {
     media,
     captions: project.captions
       .filter((c) => c.visible && !c.link?.lost && c.startUs < durationUs)
-      .sort((a, b) => a.startUs - b.startUs)
+      // Legendas embaixo, títulos por cima: igual à prévia.
+      .sort(
+        (a, b) => Number(a.kind === 'title') - Number(b.kind === 'title') || a.startUs - b.startUs,
+      )
       .map((c) => ({
         startUs: c.startUs,
         endUs: Math.min(c.endUs, durationUs),

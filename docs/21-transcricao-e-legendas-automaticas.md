@@ -159,3 +159,29 @@ O modelo só fica em memória durante a transcrição. Os dados ocupam poucos KB
 - Sem dividir trecho da transcrição.
 - Só Windows: as fontes são procuradas em `%WINDIR%\Fonts`.
 - O whisper.cpp não abre modelo em caminho com acentos; o processo roda na pasta do modelo para evitar isso.
+
+## 20. Textos livres e modelos (D-098)
+
+Botão **+ Texto** na barra de edição abre os modelos. O texto entra no playhead, por 3 s, centralizado e selecionado. Duplo clique no monitor edita; arrastar e os cantos ajustam posição e tamanho, como nas legendas. Faixa própria, "Textos", roxa, acima da de legendas, e os textos ficam por cima das legendas na imagem.
+
+| Modelo | Visual |
+|---|---|
+| Título clássico | Arial Black branco, contorno preto |
+| Destaque amarelo | Impact amarelo, contorno preto e sombra |
+| Caixa preta | Arial Negrito sobre caixa preta 75% |
+| Faixa colorida | Segoe UI Negrito sobre caixa vermelha |
+| Contorno vazado | Arial Black só contorno |
+| Clássico serifado | Georgia com sombra |
+| Máquina de escrever | Courier New escuro sobre caixa branca |
+
+Diferenças para legendas: estilo completo e próprio (não herda o padrão), sem vínculo com clipes, sem "Restaurar padrão". O painel permite aplicar outro modelo mantendo texto, tempo e posição.
+
+Efeitos, iguais nos dois tipos:
+
+- **Preencher as letras**: desligado, sobra só o contorno. Na exportação, o anel é recortado por máscara (contorno branco e miolo preto sobre preto, depois `alphamerge`), porque o `drawtext` com preenchimento transparente pinta a letra inteira na cor do contorno (testado). Na prévia, máscara SVG equivalente: anel só por fora da letra.
+- **Fundo**: caixa por linha, com cor, opacidade e margem. Largura de avanço do texto e altura da tinta das letras, como o `drawtext` desenha; a prévia mede com Canvas 2D.
+- **Sombra**: cópia preta a 60%, deslocada 5% da fonte, sem desfoque. Não se aplica a texto só contorno.
+
+Fontes: Arial, Arial Negrito, Arial Black, Verdana, Verdana Negrito, Tahoma, Segoe UI, Segoe UI Negrito, Trebuchet, Georgia, Times New Roman, Courier New, Comic Sans e Impact, todas do Windows, não distribuídas. Schema 7: `kind` em cada texto e efeitos no estilo; migração 6→7 marca os textos antigos como legenda, com efeitos desligados.
+
+Medido no MP4: anel com miolo vazio, caixa com margem de ±8 px, sombra deslocada para baixo e para a direita, e os 7 modelos exportados sem erro. A prévia não foi vista no app (P-060).

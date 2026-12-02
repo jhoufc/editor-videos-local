@@ -17,10 +17,11 @@ import { DEFAULT_TRANSFORM, isValidTransform, type ClipTransform } from './trans
  * 2 = Track.volume (CARTA 004, D-036); 3 = Clip.transform (CARTA 005.2, D-061);
  * 4 = Track.hidden/locked e canvas variável (CARTA 005.3, D-069);
  * 5 = Clip.matte, remoção de fundo (CARTA 006, D-083);
- * 6 = transcripts, captions e captionStyle (CARTA 007, D-091).
+ * 6 = transcripts, captions e captionStyle (CARTA 007, D-091);
+ * 7 = textos livres (`kind`) e efeitos de texto no estilo (D-098).
  * Migrações em serialization.ts.
  */
-export const CURRENT_SCHEMA_VERSION = 6;
+export const CURRENT_SCHEMA_VERSION = 7;
 export const MIN_SPEED = 0.5;
 export const MAX_SPEED = 2;
 /** Presets oferecidos na interface (o domínio aceita qualquer valor no intervalo). */

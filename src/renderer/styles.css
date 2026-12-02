@@ -1960,6 +1960,19 @@ button.danger {
   background: #8a5a12;
 }
 
+.track-kind.title {
+  background: #6b3fa0;
+}
+
+.caption-lane.title {
+  background: #14111a;
+}
+
+.caption-block.title {
+  background: #6b3fa0;
+  border-color: #9b6fd0;
+}
+
 .caption-header {
   flex-direction: row;
   align-items: center;

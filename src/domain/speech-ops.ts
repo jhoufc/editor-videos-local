@@ -24,9 +24,11 @@ import {
   resolveCaptionStyle,
   transcriptText,
   wrapWords,
+  templateStyle,
   type Caption,
   type CaptionLink,
   type CaptionStyle,
+  type TextTemplateId,
   type Transcript,
   type TranscriptSegment,
 } from './speech';
@@ -344,7 +346,9 @@ export function generateCaptions(
       sourceEndUs: Math.min(block.endUs, clip.sourceOutUs),
       lost: false,
     };
-    return [{ id: newId(), text, ...range, link, style: {}, visible: true }];
+    return [
+      { id: newId(), kind: 'caption' as const, text, ...range, link, style: {}, visible: true },
+    ];
   });
   const others = project.captions.filter(
     (c) => !(c.link?.clipId === clipId && c.link.transcriptId === transcriptId),
@@ -546,6 +550,57 @@ export function promoteCaptionStyle(project: Project, id: string): Result<Projec
   });
 }
 
-/** Legendas exibidas no instante; início inclusivo, fim exclusivo, como os clipes. */
+/** Duração inicial de um texto novo. */
+export const TITLE_DURATION_US = 3_000_000;
+
+/**
+ * Texto livre (título) no instante pedido, com o estilo completo do modelo: não herda o
+ * padrão das legendas. Fica centralizado; o usuário ajusta texto, tempo e lugar.
+ */
+export function addTitle(
+  project: Project,
+  templateId: TextTemplateId,
+  startUs: Microseconds,
+  newId: IdFactory = randomId,
+): Result<{ project: Project; id: string }> {
+  if (!isMicroseconds(startUs)) return fail('TITLE_INVALID_START', 'Instante inválido.');
+  const id = newId();
+  const title: Caption = {
+    id,
+    kind: 'title',
+    text: 'Seu texto aqui',
+    startUs,
+    endUs: startUs + TITLE_DURATION_US,
+    link: null,
+    style: templateStyle(templateId, project),
+    visible: true,
+  };
+  const result = commit(project, { captions: [...project.captions, title] });
+  return result.ok ? ok({ project: result.value, id }) : result;
+}
+
+/** Troca o visual pelo do modelo, mantendo texto, tempo, posição e alinhamento. */
+export function applyTextTemplate(
+  project: Project,
+  id: string,
+  templateId: TextTemplateId,
+): Result<Project> {
+  return updateCaption(project, id, (c) => {
+    const current = resolveCaptionStyle(c, project.captionStyle);
+    const style = templateStyle(templateId, project, {
+      x: current.x,
+      y: current.y,
+      align: current.align,
+    });
+    return ok({ ...c, style });
+  });
+}
+
+/**
+ * Textos exibidos no instante; início inclusivo, fim exclusivo, como os clipes. Legendas
+ * primeiro e títulos por cima, na ordem de criação: a mesma ordem da exportação.
+ */
 export const activeCaptions = (project: Project, t: Microseconds) =>
-  project.captions.filter((c) => c.visible && !c.link?.lost && c.startUs <= t && t < c.endUs);
+  project.captions
+    .filter((c) => c.visible && !c.link?.lost && c.startUs <= t && t < c.endUs)
+    .sort((a, b) => Number(a.kind === 'title') - Number(b.kind === 'title'));

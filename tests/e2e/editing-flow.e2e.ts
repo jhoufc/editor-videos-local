@@ -260,7 +260,7 @@ test('importar → visualizar → editar → salvar → reabrir', async () => {
   await expect(notice()).toContainText('Projeto salvo');
   await expect(page.getByTestId('project-title')).not.toContainText('alterado');
   const saved = JSON.parse(await readFile(projectFile, 'utf8'));
-  expect(saved.schemaVersion).toBe(6);
+  expect(saved.schemaVersion).toBe(7);
   expect(saved.clips).toHaveLength(2);
   const assetDur = saved.assets[0].durationUs as number;
   const [left, right] = [...saved.clips].sort(

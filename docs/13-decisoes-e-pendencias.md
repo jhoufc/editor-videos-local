@@ -99,6 +99,8 @@
 | D-095 | [DECISÃO] Legendas na exportação por `drawtext` com linha de base e textos em arquivo; fontes do sistema em lista fechada; quebras de linha só explícitas | Mesma geometria na prévia; texto nunca entra no filtro |
 | D-096 | [DECISÃO] Uma faixa de legendas acima das de vídeo; sobreposição permitida; legenda tem prioridade sobre a caixa do clipe no monitor | Modelo simples; seleção exclusiva evita mexer no vídeo por engano (T16) |
 | D-097 | [DECISÃO] Limite de 30 minutos por clipe na transcrição; sem percentual, porque o motor processa de uma vez | Honestidade de progresso; 10,5 min medidos |
+| D-098 | [DECISÃO DO USUÁRIO] Textos livres (títulos) como `kind: 'title'` no mesmo modelo das legendas, em faixa própria, com 7 modelos; efeitos: só contorno (anel por máscara no FFmpeg), caixa (cor, opacidade, margem), sombra fixa e 14 fontes do Windows. Schema 7 | Pedido de 2026-12-01 por recursos de texto estilo CapCut; reaproveita edição, tempo e exportação já medidos |
+| D-099 | [DECISÃO] Alças da caixa de transformação ficam na quina real da imagem e só param na borda visível do monitor, não mais na borda do formato. Substitui a regra de alças presas ao canvas da CARTA 005.2 | Relato do usuário: com a imagem maior que o formato, as alças não acompanhavam a caixa |
 ## Hipóteses
 | ID | Hipótese | Impacto se incorreta |
 |---|---|---|
@@ -169,6 +171,8 @@
 | P-056 | Inglês, espanhol e detecção automática sem teste; fala sobreposta e ruído forte sem teste | Qualidade desconhecida | Testar antes de divulgar |
 | P-057 | Sem timestamps por palavra e sem dividir trecho da transcrição | Ajuste fino limitado | CARTA futura |
 | P-058 | Legendas dependem de fontes em `%WINDIR%\Fonts` | Só Windows | Avaliar fonte livre embutida ao portar |
+| P-059 | Caixa de fundo segue a altura das letras de cada linha (como o drawtext); prévia mede com Canvas 2D, sem comparação automática com o MP4 | Linhas com e sem descendentes têm caixas de alturas diferentes | Avaliar caixa de altura fixa |
+| P-060 | Textos e correção das alças não vistos no app pela IA | Uso real pode revelar ajustes | Conferência do usuário |
 ## Futuro
 [FUTURO] Legendas, transições, proxies, GPU, macOS/Linux, trilhas com efeitos, 4K.
 ## Não escopo

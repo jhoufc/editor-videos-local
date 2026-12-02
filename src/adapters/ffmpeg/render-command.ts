@@ -23,7 +23,13 @@ import {
 } from '../../domain/render-plan';
 import { US_PER_SECOND } from '../../domain/time';
 import { filterValue } from '../asr/whisper-ffmpeg';
-import { captionFont, captionGeometry } from '../../domain/speech';
+import {
+  captionFont,
+  captionGeometry,
+  SHADOW_COLOR,
+  SHADOW_OPACITY,
+  shadowOffset,
+} from '../../domain/speech';
 import { isDefaultTransform, type ClipTransform } from '../../domain/transform';
 
 const sec = (us: number) => (us / US_PER_SECOND).toFixed(6);
@@ -156,33 +162,73 @@ export function buildRenderCommand(
   });
   chains.push(`${videoLabels.join('')}concat=n=${videoLabels.length}:v=1:a=0[vout]`);
 
-  // ---- legendas: acima de todas as camadas, com a mesma geometria da prévia (doc 21) ----
+  // ---- textos: acima de todas as camadas, com a mesma geometria da prévia (doc 21) ----
+  // Cada linha vira, em ordem: caixa, sombra e texto. Letra vazada (só contorno) não existe
+  // no drawtext: é um anel recortado por máscara (contorno branco, miolo preto) e sobreposto.
   const textFiles: { name: string; content: string }[] = [];
-  const drawtext = plan.captions.flatMap((caption, i) => {
+  let current = 'vout';
+  let pending: string[] = [];
+  let step = 0;
+  const flush = () => {
+    if (pending.length === 0) return;
+    const next = `vt${step++}`;
+    chains.push(`[${current}]${pending.join(',')}[${next}]`);
+    current = next;
+    pending = [];
+  };
+  plan.captions.forEach((caption, i) => {
     const { style, lines } = caption;
     const { anchorX, baselines } = captionGeometry(style, lines.length, { width: W, height: H });
-    const x =
-      style.align === 'left'
-        ? num(anchorX)
-        : style.align === 'right'
-          ? `${num(anchorX)}-text_w`
-          : `${num(anchorX)}-text_w/2`;
-    return lines.flatMap((line, j) => {
-      if (!line.trim()) return [];
+    const enable = `enable='gte(t,${sec(caption.startUs)})*lt(t,${sec(caption.endUs)})'`;
+    const font = filterValue(captionFiles.fontPathOf(captionFont(style.fontId).file));
+    const xAt = (dx: number) => {
+      const a = num(anchorX + dx);
+      return style.align === 'left' ? a : style.align === 'right' ? `${a}-text_w` : `${a}-text_w/2`;
+    };
+    lines.forEach((line, j) => {
+      if (!line.trim()) return;
       const name = `caption-${i}-${j}.txt`;
       textFiles.push({ name, content: line });
-      return [
-        `drawtext=fontfile=${filterValue(captionFiles.fontPathOf(captionFont(style.fontId).file))}:` +
-          `textfile=${filterValue(captionFiles.textPathOf(name))}:expansion=none:` +
-          `fontsize=${style.fontSize}:fontcolor=${color(style.color)}:` +
-          `borderw=${style.outlineWidth}:bordercolor=${color(style.outlineColor)}:` +
-          `x=${x}:y=${num(baselines[j]!)}:y_align=baseline:` +
-          `enable='gte(t,${sec(caption.startUs)})*lt(t,${sec(caption.endUs)})'`,
-      ];
+      const base = (dx: number, dy: number) =>
+        `drawtext=fontfile=${font}:textfile=${filterValue(captionFiles.textPathOf(name))}:` +
+        `expansion=none:fontsize=${style.fontSize}:x=${xAt(dx)}:` +
+        `y=${num(baselines[j]! + dy)}:y_align=baseline`;
+      if (style.box) {
+        pending.push(
+          `${base(0, 0)}:fontcolor=0x000000@0:box=1:` +
+            `boxcolor=${color(style.boxColor)}@${num(style.boxOpacity / 100)}:` +
+            `boxborderw=${style.boxPadding}:${enable}`,
+        );
+      }
+      if (style.shadow && style.fill) {
+        const off = shadowOffset(style.fontSize);
+        pending.push(
+          `${base(off, off)}:fontcolor=${color(SHADOW_COLOR)}@${SHADOW_OPACITY}:${enable}`,
+        );
+      }
+      if (style.fill) {
+        pending.push(
+          `${base(0, 0)}:fontcolor=${color(style.color)}:` +
+            `borderw=${style.outlineWidth}:bordercolor=${color(style.outlineColor)}:${enable}`,
+        );
+      } else if (style.outlineWidth > 0) {
+        flush();
+        const k = step++;
+        chains.push(
+          `color=c=black:s=${W}x${H}:r=${fps},${base(0, 0)}:fontcolor=black:` +
+            `borderw=${style.outlineWidth}:bordercolor=white,format=gray,` +
+            `trim=end_frame=${plan.totalFrames}[mk${k}]`,
+          `color=c=${color(style.outlineColor)}:s=${W}x${H}:r=${fps},format=yuva420p,` +
+            `trim=end_frame=${plan.totalFrames}[rc${k}]`,
+          `[rc${k}][mk${k}]alphamerge[ring${k}]`,
+          `[${current}][ring${k}]overlay=x=0:y=0:format=yuv420:shortest=1:${enable}[vt${k}]`,
+        );
+        current = `vt${k}`;
+      }
     });
   });
-  const finalVideo = drawtext.length > 0 ? 'vcap' : 'vout';
-  if (drawtext.length > 0) chains.push(`[vout]${drawtext.join(',')}[vcap]`);
+  flush();
+  const finalVideo = current;
 
   // ---- áudio ----
   const fmt = `aresample=${EXPORT_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo`;

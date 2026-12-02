@@ -6,10 +6,12 @@ import {
   MAX_CAPTION_OUTLINE,
   MIN_CAPTION_FONT,
   resolveCaptionStyle,
+  TEXT_TEMPLATES,
   type Caption,
   type CaptionAlign,
   type CaptionFontId,
   type CaptionStyle,
+  type TextTemplateId,
 } from '../../domain/speech';
 import { formatTimecode, formatUs } from '../../domain/time';
 
@@ -21,6 +23,7 @@ export interface CaptionPanelHandlers {
   onVisible(id: string, visible: boolean): void;
   onUnlink(id: string): void;
   onRemove(id: string): void;
+  onTemplate(id: string, templateId: TextTemplateId): void;
 }
 
 const ALIGNMENTS: { id: CaptionAlign; label: string }[] = [
@@ -50,7 +53,27 @@ export function CaptionPanel({
   return (
     <div className="props-body" data-testid="caption-properties">
       <section className="props-section">
-        <h3>Legenda</h3>
+        <h3>{caption.kind === 'title' ? 'Texto' : 'Legenda'}</h3>
+        {caption.kind === 'title' && (
+          <label className="field">
+            <span className="field-label">Modelo</span>
+            <select
+              value=""
+              data-testid="text-template"
+              onChange={(e) => {
+                const id = e.currentTarget.value as TextTemplateId;
+                if (id) handlers.onTemplate(caption.id, id);
+              }}
+            >
+              <option value="">Aplicar modelo…</option>
+              {TEXT_TEMPLATES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <textarea
           className="caption-text"
           rows={3}
@@ -190,31 +213,111 @@ export function CaptionPanel({
           ))}
         </div>
         <div className="props-actions">
-          <button onClick={() => set({ x: 0.5 })} data-testid="caption-center">
+          <button onClick={() => set({ x: 0.5, y: 0.5 })} data-testid="caption-center">
             Centralizar
           </button>
-          <button
-            onClick={() => handlers.onResetStyle(caption.id)}
-            disabled={Object.keys(caption.style).length === 0}
-            data-testid="caption-reset"
-          >
-            Restaurar padrão
-          </button>
+          {caption.kind === 'caption' && (
+            <button
+              onClick={() => handlers.onResetStyle(caption.id)}
+              disabled={Object.keys(caption.style).length === 0}
+              data-testid="caption-reset"
+            >
+              Restaurar padrão
+            </button>
+          )}
         </div>
-        <button
-          onClick={() => handlers.onPromoteStyle(caption.id)}
-          title="Legendas sem ajustes próprios passam a usar este visual."
-          data-testid="caption-promote"
-        >
-          Usar como estilo padrão
-        </button>
-        <p className="props-note">
-          Duplo clique na legenda edita o texto no monitor. Enter quebra a linha.
-        </p>
+        {caption.kind === 'caption' && (
+          <button
+            onClick={() => handlers.onPromoteStyle(caption.id)}
+            title="Legendas sem ajustes próprios passam a usar este visual."
+            data-testid="caption-promote"
+          >
+            Usar como estilo padrão
+          </button>
+        )}
+      </section>
+      <section className="props-section" aria-label="Efeitos">
+        <h3>Efeitos</h3>
+        <label className="props-check">
+          <input
+            type="checkbox"
+            checked={style.fill}
+            data-testid="text-fill"
+            onChange={(e) =>
+              set(
+                e.currentTarget.checked || style.outlineWidth > 0
+                  ? { fill: e.currentTarget.checked }
+                  : { fill: false, outlineWidth: Math.max(2, Math.round(style.fontSize * 0.04)) },
+              )
+            }
+          />
+          Preencher as letras (desmarcado = só contorno)
+        </label>
+        <label className="props-check">
+          <input
+            type="checkbox"
+            checked={style.shadow}
+            disabled={!style.fill}
+            data-testid="text-shadow"
+            onChange={(e) => set({ shadow: e.currentTarget.checked })}
+          />
+          Sombra
+        </label>
+        <label className="props-check">
+          <input
+            type="checkbox"
+            checked={style.box}
+            data-testid="text-box-toggle"
+            onChange={(e) => set({ box: e.currentTarget.checked })}
+          />
+          Fundo atrás do texto
+        </label>
+        {style.box && (
+          <div className="field-grid">
+            <label className="field">
+              <span className="field-label">Cor do fundo</span>
+              <input
+                type="color"
+                value={style.boxColor}
+                data-testid="text-box-color"
+                onChange={(e) => set({ boxColor: e.currentTarget.value })}
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">Opacidade %</span>
+              <input
+                key={`op-${style.boxOpacity}`}
+                type="number"
+                min={0}
+                max={100}
+                defaultValue={style.boxOpacity}
+                data-testid="text-box-opacity"
+                onBlur={(e) =>
+                  number(e.currentTarget.value, 0, 100, (boxOpacity) => set({ boxOpacity }))
+                }
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">Margem</span>
+              <input
+                key={`pad-${style.boxPadding}`}
+                type="number"
+                min={0}
+                max={200}
+                defaultValue={style.boxPadding}
+                data-testid="text-box-padding"
+                onBlur={(e) =>
+                  number(e.currentTarget.value, 0, 200, (boxPadding) => set({ boxPadding }))
+                }
+              />
+            </label>
+          </div>
+        )}
+        <p className="props-note">Duplo clique no texto edita no monitor. Enter quebra a linha.</p>
       </section>
       <section className="props-section">
         <button className="danger" onClick={() => handlers.onRemove(caption.id)}>
-          Excluir legenda
+          {caption.kind === 'title' ? 'Excluir texto' : 'Excluir legenda'}
         </button>
       </section>
     </div>

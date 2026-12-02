@@ -1,12 +1,13 @@
 import { memo, useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { Rational } from '../../domain/project';
-import type { Caption } from '../../domain/speech';
+import type { Caption, TextKind } from '../../domain/speech';
 import { formatUs, frameDurationUs, snapToFrame } from '../../domain/time';
 import { pxDeltaToTime, timeToPx, type TimelineScale } from '../../domain/timeline-scale';
 
 type DragMode = 'move' | 'trimStart' | 'trimEnd';
 
 interface CaptionLaneProps {
+  kind: TextKind;
   captions: Caption[];
   scale: TimelineScale;
   contentPx: number;
@@ -21,6 +22,7 @@ const DRAG_THRESHOLD_PX = 3;
 
 /** Faixa de legendas: a duração segue o tempo da sequência; nada é pré-renderizado (T15). */
 export const CaptionLane = memo(function CaptionLane({
+  kind,
   captions,
   scale,
   contentPx,
@@ -89,19 +91,30 @@ export const CaptionLane = memo(function CaptionLane({
   };
 
   return (
-    <div className="track-row caption-row" data-testid="caption-lane">
+    <div
+      className={`track-row caption-row ${kind}`}
+      data-testid={kind === 'title' ? 'title-lane' : 'caption-lane'}
+    >
       <div className="track-header caption-header">
-        <span className="track-kind caption" title="Faixa de legendas">
+        <span
+          className={`track-kind ${kind}`}
+          title={kind === 'title' ? 'Faixa de textos' : 'Faixa de legendas'}
+        >
           T
         </span>
-        <span className="track-name">Legendas</span>
+        <span className="track-name">{kind === 'title' ? 'Textos' : 'Legendas'}</span>
       </div>
-      <div className="track-lane caption-lane" style={{ width: `${contentPx}px` }} role="list">
+      <div
+        className={`track-lane caption-lane ${kind}`}
+        style={{ width: `${contentPx}px` }}
+        role="list"
+      >
         {captions.map((caption) => {
           const startUs = draft?.id === caption.id ? draft.startUs : caption.startUs;
           const endUs = draft?.id === caption.id ? draft.endUs : caption.endUs;
           const classes = [
             'caption-block',
+            kind,
             caption.id === selectedId ? 'selected' : '',
             caption.link?.lost ? 'lost' : '',
             caption.visible ? '' : 'off',

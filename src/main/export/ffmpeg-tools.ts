@@ -64,6 +64,7 @@ export const REQUIRED_FILTERS = [
   'scale',
   'pad',
   'overlay',
+  'alphamerge',
   'fps',
   'tpad',
   'concat',

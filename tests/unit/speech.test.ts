@@ -507,8 +507,8 @@ describe('exportação (T23)', () => {
     expect(cmd.filterGraph).not.toContain('%{x}');
     expect(cmd.filterGraph).toContain('expansion=none');
     expect(cmd.filterGraph).toContain("fontfile='C\\:/Windows/Fonts/arial.ttf'");
-    expect(cmd.filterGraph).toContain('[vcap]');
-    expect(cmd.outputArgs('o.mp4')).toContain('[vcap]');
+    expect(cmd.filterGraph).toContain('[vt0]');
+    expect(cmd.outputArgs('o.mp4')).toContain('[vt0]');
   });
 
   it('usa o intervalo exato e omite ocultas ou perdidas', () => {
@@ -589,7 +589,7 @@ describe('compatibilidade e segurança (T32, CA-007-23/24)', () => {
     delete raw.captionStyle;
     raw.extra = 'mantido';
     const p = unwrap(parseProject(JSON.stringify(raw)));
-    expect(p).toMatchObject({ schemaVersion: 6, transcripts: [], captions: [], extra: 'mantido' });
+    expect(p).toMatchObject({ schemaVersion: 7, transcripts: [], captions: [], extra: 'mantido' });
     expect(p.captionStyle.fontSize).toBe(59);
     expect(validateProject(p)).toEqual([]);
   });

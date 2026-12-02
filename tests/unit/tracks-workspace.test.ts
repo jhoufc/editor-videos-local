@@ -499,7 +499,7 @@ describe('migração e compatibilidade (CA-0053-20)', () => {
 
   it('schema 3 migra com hidden/locked falsos e mantém o formato', () => {
     const p = unwrap(parseProject(JSON.stringify(schema3())));
-    expect(p.schemaVersion).toBe(6);
+    expect(p.schemaVersion).toBe(7);
     expect(p.tracks.every((t) => t.hidden === false && t.locked === false)).toBe(true);
     expect(p).toMatchObject({ width: 1920, height: 1080 });
   });

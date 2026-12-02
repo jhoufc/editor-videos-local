@@ -89,6 +89,7 @@ function caption(
       ...p.captions,
       {
         id: crypto.randomUUID(),
+        kind: 'caption' as const,
         text,
         startUs: startS * S,
         endUs: endS * S,

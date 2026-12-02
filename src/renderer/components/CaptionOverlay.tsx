@@ -16,9 +16,44 @@ import {
   MAX_CAPTION_FONT,
   MIN_CAPTION_FONT,
   resolveCaptionStyle,
+  SHADOW_COLOR,
+  SHADOW_OPACITY,
+  shadowOffset,
   type Caption,
   type CaptionStyle,
 } from '../../domain/speech';
+
+/**
+ * Caixa de uma linha como o drawtext a desenha: largura de avanço do texto e altura da tinta
+ * das letras, mais a margem. Medida pelo Canvas 2D, que usa a mesma fonte do sistema.
+ */
+let measureContext: CanvasRenderingContext2D | null = null;
+function lineBox(
+  line: string,
+  style: CaptionStyle,
+  family: string,
+  weight: number,
+  anchorX: number,
+  baseline: number,
+) {
+  measureContext ??= document.createElement('canvas').getContext('2d');
+  if (!measureContext) return null;
+  measureContext.font = `${weight} ${style.fontSize}px "${family}"`;
+  const m = measureContext.measureText(line);
+  const left =
+    style.align === 'left'
+      ? anchorX
+      : style.align === 'right'
+        ? anchorX - m.width
+        : anchorX - m.width / 2;
+  const pad = style.boxPadding;
+  return {
+    x: left - pad,
+    y: baseline - m.actualBoundingBoxAscent - pad,
+    width: m.width + pad * 2,
+    height: m.actualBoundingBoxAscent + m.actualBoundingBoxDescent + pad * 2,
+  };
+}
 import { CENTER_SNAP_SCREEN_PX, screenDeltaToCanvas, snapToCenter } from '../../domain/transform';
 
 const DRAG_THRESHOLD_PX = 3;
@@ -243,35 +278,104 @@ function CaptionBlock({
   }, [
     caption.text,
     font.css,
+    font.weight,
     style.fontSize,
     style.outlineWidth,
     style.align,
+    style.box,
+    style.boxPadding,
     anchorX,
     firstBaseline,
   ]);
+  const maskId = `vazado-${caption.id}`;
+  const off = shadowOffset(style.fontSize);
+  const textAt = (line: string, i: number, extra: Record<string, unknown>) => (
+    <text
+      key={`${i}-${String(extra.key ?? '')}`}
+      x={anchorX + ((extra.dx as number) ?? 0)}
+      y={baselines[i]! + ((extra.dy as number) ?? 0)}
+      textAnchor={ANCHOR[style.align]}
+      fontFamily={font.css}
+      fontWeight={font.weight}
+      fontSize={style.fontSize}
+      xmlSpace="preserve"
+      {...(extra.props as object)}
+    >
+      {line}
+    </text>
+  );
 
   const handle = Math.max(10, Math.min(canvas.width, canvas.height) * 0.016);
   return (
     <g data-testid="caption" data-caption-id={caption.id} opacity={hidden ? 0 : 1}>
       <g ref={textRef}>
-        {lines.map((line, i) => (
-          <text
-            key={i}
-            x={anchorX}
-            y={baselines[i]}
-            textAnchor={ANCHOR[style.align]}
-            fontFamily={font.css}
-            fontSize={style.fontSize}
-            fill={style.color}
-            stroke={style.outlineColor}
-            strokeWidth={style.outlineWidth * 2}
-            strokeLinejoin="round"
-            paintOrder="stroke"
-            xmlSpace="preserve"
-          >
-            {line}
-          </text>
-        ))}
+        {style.box &&
+          lines.map((line, i) => {
+            const b = line.trim()
+              ? lineBox(line, style, font.css, font.weight, anchorX, baselines[i]!)
+              : null;
+            return b ? (
+              <rect
+                key={`box-${i}`}
+                {...b}
+                fill={style.boxColor}
+                fillOpacity={style.boxOpacity / 100}
+                data-testid="text-box"
+              />
+            ) : null;
+          })}
+        {style.shadow &&
+          style.fill &&
+          lines.map((line, i) =>
+            textAt(line, i, {
+              key: 'sombra',
+              dx: off,
+              dy: off,
+              props: { fill: SHADOW_COLOR, fillOpacity: SHADOW_OPACITY },
+            }),
+          )}
+        {style.fill ? (
+          lines.map((line, i) =>
+            textAt(line, i, {
+              key: 'texto',
+              props: {
+                fill: style.color,
+                stroke: style.outlineColor,
+                strokeWidth: style.outlineWidth * 2,
+                strokeLinejoin: 'round',
+                paintOrder: 'stroke',
+              },
+            }),
+          )
+        ) : (
+          <>
+            {/* Anel de fora do contorno, como o recorte da exportação: o miolo fica vazio. */}
+            <mask
+              id={maskId}
+              maskUnits="userSpaceOnUse"
+              x={0}
+              y={0}
+              width={canvas.width}
+              height={canvas.height}
+            >
+              <rect width={canvas.width} height={canvas.height} fill="white" />
+              {lines.map((line, i) => textAt(line, i, { key: 'miolo', props: { fill: 'black' } }))}
+            </mask>
+            <g mask={`url(#${maskId})`} data-testid="text-hollow">
+              {lines.map((line, i) =>
+                textAt(line, i, {
+                  key: 'anel',
+                  props: {
+                    fill: 'none',
+                    stroke: style.outlineColor,
+                    strokeWidth: style.outlineWidth * 2,
+                    strokeLinejoin: 'round',
+                  },
+                }),
+              )}
+            </g>
+          </>
+        )}
       </g>
       {interactive && box && (
         <rect
