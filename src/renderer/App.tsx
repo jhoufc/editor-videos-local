@@ -84,6 +84,28 @@ import { useExternalDrop, type ExternalDropTarget } from './library/useExternalD
 import { Monitor } from './components/Monitor';
 import { ProjectFormatDialog } from './components/ProjectFormatDialog';
 import { PropertiesPanel, type PropertiesHandlers } from './components/PropertiesPanel';
+import {
+  TransitionCatalog,
+  TransitionProperties,
+  type TransitionsHandlers,
+} from './components/TransitionsPanel';
+import { SlidersIcon, TextLinesIcon, TransitionIcon } from './components/Icons';
+import type { TransitionMarkHandlers } from './timeline/TransitionMarks';
+import {
+  applyTransition,
+  isBetweenKind,
+  isEdgeKind,
+  reconcileNotice,
+  reconcileTransitionsReport,
+  removeTransition,
+  setTransitionDuration,
+  setTransitionKind,
+  targetFor,
+  transitionLabel,
+  transitionLimits,
+  type ApplyTransitionInput,
+  type TransitionKind,
+} from '../domain/transitions';
 import { isActive } from '../shared/export';
 import { IDLE_MATTE_STATUS, type MatteStatus } from '../shared/matte';
 import { MediaPanel } from './library/MediaPanel';
@@ -100,6 +122,7 @@ import {
   selectedCaption,
   selectedClip,
   selectedGap,
+  selectedTransition,
   undoAvailable,
 } from './editor/editor-state';
 import { PlaybackController } from './playback/playback-controller';
@@ -117,6 +140,14 @@ type Notice = { kind: 'info' | 'error'; text: string } | null;
 
 const NO_TRACK_VIEWS: WorkspacePrefs['projects'][string] = {};
 
+type SideTab = 'properties' | 'transitions' | 'transcript';
+/** Abas do painel lateral: o item selecionado, a biblioteca de transições e a fala. */
+const SIDE_TABS: { id: SideTab; label: string; Icon: () => React.JSX.Element }[] = [
+  { id: 'properties', label: 'Propriedades', Icon: SlidersIcon },
+  { id: 'transitions', label: 'Transições', Icon: TransitionIcon },
+  { id: 'transcript', label: 'Transcrição', Icon: TextLinesIcon },
+];
+
 const isTextEntry = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
@@ -131,7 +162,9 @@ export function App() {
   const [matteOpen, setMatteOpen] = useState(false);
   const [matteStatus, setMatteStatus] = useState<MatteStatus>(IDLE_MATTE_STATUS);
   useEffect(() => window.claro.onMatteStatus(setMatteStatus), []);
-  const [sideTab, setSideTab] = useState<'properties' | 'transcript'>('properties');
+  const [sideTab, setSideTab] = useState<SideTab>('properties');
+  /** Efeito sendo arrastado do painel de transições (mostra as junções livres). */
+  const [transitionDrag, setTransitionDrag] = useState<TransitionKind | null>(null);
   const [textMenu, setTextMenu] = useState<MenuAnchor | null>(null);
   const closeTextMenu = useCallback(() => setTextMenu(null), []);
   const [transcriptionStatus, setTranscriptionStatus] =
@@ -182,6 +215,7 @@ export function App() {
   const selected = editor ? selectedClip(editor) : undefined;
   const gap = editor ? selectedGap(editor) : null;
   const caption = editor ? selectedCaption(editor) : undefined;
+  const transition = editor ? selectedTransition(editor) : undefined;
   const sequenceUs = project ? sequenceDurationUs(project) : 0;
 
   // O controlador sempre enxerga o mesmo projeto que a timeline (fonte única).
@@ -207,8 +241,13 @@ export function App() {
       if (result.error.code !== 'EDIT_NOOP') error(result.error.message);
       return false;
     }
+    // Edição que removeu ou encurtou transições: aviso discreto, sem bloquear (R4). A conta
+    // é a mesma que o reducer faz (pura), aqui só para o texto.
+    const adjusted = project
+      ? reconcileNotice(reconcileTransitionsReport(project, result.value))
+      : null;
     dispatch({ type: 'apply', project: result.value, select });
-    if (okText) info(okText);
+    if (okText || adjusted) info([okText, adjusted].filter(Boolean).join(' '));
     return true;
   };
 
@@ -241,10 +280,14 @@ export function App() {
 
   /** Carrega um projeto aberto (diálogo ou recentes) sem alterá-lo (CARTA 005.1, R1). */
   const loadOpened = (value: OpenProjectResult) => {
-    const { project: opened, fileName, missingAssetIds } = value;
+    const { project: opened, fileName, missingAssetIds, droppedTransitions } = value;
     dispatch({ type: 'load', project: opened, fileName });
     controller.seek(0);
-    if (missingAssetIds.length > 0) {
+    if (droppedTransitions > 0) {
+      error(
+        `${droppedTransitions} transição(ões) inválida(s) foram descartadas ao abrir; o restante do projeto está intacto.`,
+      );
+    } else if (missingAssetIds.length > 0) {
       error(
         `${missingAssetIds.length} mídia(s) ausente(s) no disco. Os clipes foram mantidos e aparecem como indisponíveis.`,
       );
@@ -631,6 +674,10 @@ export function App() {
   };
 
   const remove = () => {
+    if (project && transition) {
+      apply(removeTransition(project, transition.id), 'Transição removida (Ctrl+Z desfaz).');
+      return;
+    }
     if (project && caption) {
       apply(removeCaption(project, caption.id), 'Legenda excluída (Ctrl+Z desfaz).');
       return;
@@ -959,6 +1006,105 @@ export function App() {
     return () => window.removeEventListener('keydown', listener);
   }, []);
 
+  // ---- transições (CARTA 008) ----
+  const placeTransition = (
+    kind: TransitionKind,
+    at: { clipId: string; timeUs?: number } | { trackId: string; timeUs: number },
+  ) => {
+    if (!project) return;
+    const target = targetFor(project, kind, at);
+    if (!target.ok) {
+      error(target.error.message);
+      return;
+    }
+    addTransition(target.value);
+  };
+  /** Aplica e seleciona a transição criada (mostra as propriedades dela). */
+  const addTransition = (input: ApplyTransitionInput) => {
+    if (!project) return;
+    const result = applyTransition(project, input);
+    if (!apply(result, `"${transitionLabel(input.kind)}" aplicada. A duração do vídeo não mudou.`))
+      return;
+    const created =
+      result.ok &&
+      result.value.transitions.find(
+        (t) => t.fromClipId === input.fromClipId && t.toClipId === input.toClipId,
+      );
+    if (created) selectTransitionMark(created.id);
+  };
+  /** Selecionar uma transição mostra as propriedades dela no painel lateral. */
+  const selectTransitionMark = (id: string) => {
+    dispatch({ type: 'selectTransition', transitionId: id });
+    setSideTab('properties');
+  };
+  const transitionsHandlers: TransitionsHandlers = {
+    onPick: (kind) => {
+      if (!project) return;
+      if (transition) {
+        const compatible = isBetweenKind(transition.kind)
+          ? isBetweenKind(kind)
+          : transition.kind === kind;
+        if (compatible) apply(setTransitionKind(project, transition.id, kind), null);
+        else error('Para aplicar este efeito, selecione um clipe na timeline.');
+        return;
+      }
+      if (!selected) {
+        error('Selecione um clipe de vídeo na timeline.');
+        return;
+      }
+      placeTransition(kind, { clipId: selected.id, timeUs: controller.getSnapshot().timeUs });
+    },
+    onKind: (id, kind) => {
+      if (project) apply(setTransitionKind(project, id, kind), null);
+    },
+    onDuration: (id, durationUs) => {
+      if (!project) return null;
+      const result = setTransitionDuration(project, id, durationUs);
+      if (!result.ok) return result.error.message;
+      apply(result, null);
+      return null;
+    },
+    onRemove: (id) => {
+      if (project) apply(removeTransition(project, id), 'Transição removida (Ctrl+Z desfaz).');
+    },
+    onDragStart: (kind) => setTransitionDrag(kind),
+    onDragEnd: () => setTransitionDrag(null),
+  };
+  // Marcas da timeline: objeto estável (linhas memorizadas), lendo sempre o estado atual.
+  const markActions = useRef<TransitionMarkHandlers | null>(null);
+  useEffect(() => {
+    markActions.current = {
+      onSelect: selectTransitionMark,
+      onResize: (id, durationUs) => {
+        if (project) apply(setTransitionDuration(project, id, durationUs), null);
+      },
+      limits: (id) => (project ? transitionLimits(project, id) : null),
+      onAdd: (junction, kind) =>
+        addTransition({ kind, fromClipId: junction.fromClipId, toClipId: junction.toClipId }),
+    };
+  });
+  const markHandlers = useMemo<TransitionMarkHandlers>(
+    () => ({
+      onSelect: (id) => markActions.current?.onSelect(id),
+      onResize: (id, durationUs) => markActions.current?.onResize(id, durationUs),
+      limits: (id) => markActions.current?.limits(id) ?? null,
+      onAdd: (junction, kind) => markActions.current?.onAdd(junction, kind),
+    }),
+    [],
+  );
+  const onTransitionDrop = (trackId: string, timeUs: number, kind: string) => {
+    setTransitionDrag(null);
+    if (!isBetweenKind(kind) && !isEdgeKind(kind)) return; // só o catálogo fechado
+    placeTransition(kind, { trackId, timeUs });
+  };
+  const transitionLocked =
+    !!transition &&
+    !!project?.tracks.find(
+      (t) =>
+        t.id ===
+        project.clips.find((c) => c.id === (transition.fromClipId ?? transition.toClipId))?.trackId,
+    )?.locked;
+
   const selectedAsset = selected && project?.assets.find((a) => a.id === selected.assetId);
   const selectedLocked = project?.tracks.find((t) => t.id === selected?.trackId)?.locked ?? false;
   const showProperties = prefs.showProperties;
@@ -1072,26 +1218,32 @@ export function App() {
 
           {showProperties && (
             <div className="side-panel">
-              <div className="side-tabs" role="tablist">
-                <button
-                  role="tab"
-                  aria-selected={sideTab === 'properties'}
-                  data-testid="tab-properties"
-                  onClick={() => setSideTab('properties')}
-                >
-                  Propriedades
-                </button>
-                <button
-                  role="tab"
-                  aria-selected={sideTab === 'transcript'}
-                  data-testid="tab-transcript"
-                  onClick={() => setSideTab('transcript')}
-                >
-                  Transcrição
-                </button>
+              <div className="side-tabs" role="tablist" aria-label="Painel lateral">
+                {SIDE_TABS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    role="tab"
+                    aria-selected={sideTab === tab.id}
+                    data-testid={`tab-${tab.id}`}
+                    title={tab.label}
+                    onClick={() => setSideTab(tab.id)}
+                  >
+                    <tab.Icon />
+                    <span>{tab.label}</span>
+                  </button>
+                ))}
               </div>
-              {sideTab === 'transcript' ? (
-                <aside className="properties" aria-label="Transcrição">
+              <aside
+                className="properties side-body"
+                aria-label={SIDE_TABS.find((t) => t.id === sideTab)?.label}
+              >
+                {sideTab === 'transitions' ? (
+                  <TransitionCatalog
+                    transition={transition}
+                    clip={selected}
+                    handlers={transitionsHandlers}
+                  />
+                ) : sideTab === 'transcript' ? (
                   <TranscriptPanel
                     project={project}
                     clip={selected}
@@ -1100,27 +1252,33 @@ export function App() {
                     controller={controller}
                     handlers={transcriptHandlers}
                   />
-                </aside>
-              ) : caption ? (
-                <aside className="properties" aria-label="Legenda">
+                ) : transition ? (
+                  <TransitionProperties
+                    key={transition.id}
+                    project={project}
+                    transition={transition}
+                    locked={transitionLocked}
+                    handlers={transitionsHandlers}
+                  />
+                ) : caption ? (
                   <CaptionPanel
                     key={`${caption.id}|${caption.text}`}
                     project={project}
                     caption={caption}
                     handlers={captionHandlers}
                   />
-                </aside>
-              ) : (
-                <PropertiesPanel
-                  project={project}
-                  clip={selected}
-                  asset={selectedAsset}
-                  gap={gap}
-                  gapImpact={gap ? globalGapImpact(project, gap) : null}
-                  locked={selectedLocked}
-                  handlers={properties}
-                />
-              )}
+                ) : (
+                  <PropertiesPanel
+                    project={project}
+                    clip={selected}
+                    asset={selectedAsset}
+                    gap={gap}
+                    gapImpact={gap ? globalGapImpact(project, gap) : null}
+                    locked={selectedLocked}
+                    handlers={properties}
+                  />
+                )}
+              </aside>
             </div>
           )}
 
@@ -1235,6 +1393,10 @@ export function App() {
             onCaptionTiming={(id, startUs, endUs) => {
               if (project) apply(setCaptionTiming(project, id, startUs, endUs), null);
             }}
+            selectedTransitionId={transition?.id ?? null}
+            transitionDragging={transitionDrag !== null}
+            transitionHandlers={markHandlers}
+            onTransitionDrop={onTransitionDrop}
           />
         </main>
       )}

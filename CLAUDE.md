@@ -2,7 +2,7 @@
 
 ## Identidade e fase
 
-Editor desktop para iniciantes, offline, não destrutivo; objetivo: edição multifaixa e exportação no formato do projeto. Fase: núcleo do MVP e ferramentas essenciais implementados (CARTAs 001–007: multifaixa, lacunas, transformações, faixas, formatos, camadas, exportação, remoção de fundo local experimental, transcrição local e legendas); distribuição por código-fonte no GitHub (D-068), sem instalador obrigatório; projeto GPL-3.0-only (D-086), revisão de dependências e pesos em aberto (P-029, P-034, P-052). Verifique o código; não presuma o relatado.
+Editor desktop para iniciantes, offline, não destrutivo; objetivo: edição multifaixa e exportação no formato do projeto. Fase: núcleo do MVP e ferramentas essenciais implementados (CARTAs 001–008: multifaixa, lacunas, transformações, faixas, formatos, camadas, exportação, remoção de fundo local experimental, transcrição local, legendas e transições); distribuição por código-fonte no GitHub (D-068), sem instalador obrigatório; projeto GPL-3.0-only (D-086), revisão de dependências e pesos em aberto (P-029, P-034, P-052). Verifique o código; não presuma o relatado.
 
 ## Fontes de verdade e ordem de leitura
 

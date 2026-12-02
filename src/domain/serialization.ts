@@ -16,6 +16,7 @@ import {
   type Transcript,
 } from './speech';
 import { DEFAULT_TRANSFORM, type ClipTransform } from './transform';
+import { isValidTransitionShape, reconcileTransitionsReport, type Transition } from './transitions';
 
 /** Formato persistido. O status da mídia é gravado, mas sempre recalculado ao abrir. */
 export function serializeProject(project: Project): string {
@@ -90,6 +91,8 @@ const MIGRATIONS: Record<number, (raw: Raw) => Raw> = {
       ? { ...STYLE_EFFECT_DEFAULTS, ...raw.captionStyle }
       : raw.captionStyle,
   }),
+  // 7 → 8: projetos antigos não têm transições (D-104).
+  7: (raw) => ({ ...raw, schemaVersion: 8, transitions: raw.transitions ?? [] }),
 };
 
 export function migrateRaw(raw: Raw): Result<Raw> {
@@ -179,29 +182,60 @@ function normalize(raw: Raw): Project | null {
     transcripts: raw.transcripts as Transcript[],
     captions: raw.captions as Caption[],
     captionStyle: raw.captionStyle as CaptionStyle,
+    transitions: Array.isArray(raw.transitions) ? (raw.transitions as Transition[]) : [],
   };
 }
 
-/** Converte valor desconhecido (payload IPC ou JSON lido) em Project validado. */
-export function projectFromUnknown(value: unknown): Result<Project> {
+export interface LoadedProject {
+  project: Project;
+  /** Transições descartadas por estarem malformadas ou não caberem mais (CA-008-14). */
+  droppedTransitions: number;
+}
+
+/**
+ * Converte valor desconhecido (payload IPC ou JSON lido) em Project validado. Uma transição
+ * inválida nunca impede a abertura: é descartada e contada (docs/22).
+ */
+export function loadProjectFromUnknown(value: unknown): Result<LoadedProject> {
   if (!isObject(value)) return fail('PROJECT_INVALID', 'Conteúdo não é um objeto de projeto.');
   const migrated = migrateRaw(value);
   if (!migrated.ok) return migrated;
-  const project = normalize(migrated.value);
-  if (!project) return fail('PROJECT_INVALID', 'Estrutura de projeto incompleta.');
+  const normalized = normalize(migrated.value);
+  if (!normalized) return fail('PROJECT_INVALID', 'Estrutura de projeto incompleta.');
+  const seen = new Set<string>();
+  const shaped = normalized.transitions.filter((t) => {
+    const valid = isValidTransitionShape(t) && !seen.has(t.id);
+    if (valid) seen.add(t.id);
+    return valid;
+  });
+  const project = { ...normalized, transitions: shaped };
   const issues = validateProject(project);
   if (issues.length > 0) {
     return fail('PROJECT_INVALID', `Projeto inválido: ${issues.slice(0, 5).join(' ')}`);
   }
-  return ok(project);
+  const report = reconcileTransitionsReport(project, project);
+  return ok({
+    project: report.project,
+    droppedTransitions: normalized.transitions.length - shaped.length + report.removed,
+  });
 }
 
-export function parseProject(text: string): Result<Project> {
+export function projectFromUnknown(value: unknown): Result<Project> {
+  const loaded = loadProjectFromUnknown(value);
+  return loaded.ok ? ok(loaded.value.project) : loaded;
+}
+
+export function parseProjectDetailed(text: string): Result<LoadedProject> {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
     return fail('PROJECT_JSON_INVALID', 'O arquivo não contém JSON válido.');
   }
-  return projectFromUnknown(raw);
+  return loadProjectFromUnknown(raw);
+}
+
+export function parseProject(text: string): Result<Project> {
+  const loaded = parseProjectDetailed(text);
+  return loaded.ok ? ok(loaded.value.project) : loaded;
 }

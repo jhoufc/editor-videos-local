@@ -260,7 +260,7 @@ test('velocidade: duração, histórico, reprodução e sincronia (CA-004-01..05
   await page.getByRole('button', { name: 'Salvar', exact: true }).click();
   await expect(page.getByTestId('notice')).toContainText('Projeto salvo');
   const saved = JSON.parse(await readFile(projectFile, 'utf8'));
-  expect(saved.schemaVersion).toBe(7);
+  expect(saved.schemaVersion).toBe(8);
   expect(saved.clips.find((c: { speed: number }) => c.speed === 2)).toBeTruthy();
   const v2 = saved.tracks.find((t: { name: string }) => t.name === 'Vídeo 2');
   expect(v2).toMatchObject({ volume: 0.5, muted: true });

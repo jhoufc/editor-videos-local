@@ -49,6 +49,13 @@ import { Playhead } from './Playhead';
 import { CaptionLane } from './CaptionLane';
 import { TimelineRuler } from './TimelineRuler';
 import { TrackRow } from './TrackRow';
+import type { TransitionMarkHandlers } from './TransitionMarks';
+import {
+  effectiveTransitions,
+  junctionsOf,
+  type Junction,
+  type PlacedTransition,
+} from '../../domain/transitions';
 import {
   DRAG_THRESHOLD_PX,
   HEADER_PX,
@@ -103,6 +110,11 @@ interface TimelineProps {
   selectedCaptionId: string | null;
   onSelectCaption(id: string): void;
   onCaptionTiming(id: string, startUs: number, endUs: number): void;
+  /** Transições (CARTA 008): seleção, arraste vindo do painel e ações das marcas. */
+  selectedTransitionId: string | null;
+  transitionDragging: boolean;
+  transitionHandlers: TransitionMarkHandlers;
+  onTransitionDrop(trackId: string, timeUs: number, kind: string): void;
 }
 
 const TRAILING_SPACE_US = 5 * US_PER_SECOND;
@@ -187,6 +199,18 @@ export function Timeline(props: TimelineProps) {
     [project.assets],
   );
   const emptyCount = useMemo(() => removableEmptyTracks(project).length, [project]);
+  // Listas estáveis por faixa: a linha (memo) só renderiza quando as dela mudam.
+  const transitionsByTrack = useMemo(() => {
+    const map = new Map<string, PlacedTransition[]>();
+    for (const placed of effectiveTransitions(project)) {
+      map.set(placed.trackId, [...(map.get(placed.trackId) ?? []), placed]);
+    }
+    return map;
+  }, [project]);
+  const junctionsByTrack = useMemo(
+    () => new Map(tracks.map((t) => [t.id, junctionsOf(project, t.id)])),
+    [project, tracks],
+  );
   const topVideoId = tracks.find((t) => t.kind === 'video')?.id;
   const audioIssues = useSyncExternalStore(controller.subscribe, controller.getAudioIssues);
 
@@ -474,6 +498,20 @@ export function Timeline(props: TimelineProps) {
     }
   }, [scale]);
 
+  // Estável: as linhas (memo) não renderizam de novo a cada renderização do App.
+  const onTransitionDrop = useCallback(
+    (trackId: string, clientX: number, kind: string) =>
+      latest.current.onTransitionDrop(
+        trackId,
+        pxToTime(
+          clientX - (rulerRef.current?.getBoundingClientRect().left ?? 0),
+          latest.current.scale,
+        ),
+        kind,
+      ),
+    [],
+  );
+
   const onRulerHover = useCallback((clientX: number | null) => {
     setHover(clientX === null ? null : { timeUs: timeAt(clientX) });
   }, []);
@@ -521,6 +559,12 @@ export function Timeline(props: TimelineProps) {
       onLaneDown={onLaneDown}
       onLaneHover={onLaneHover}
       onCloseGap={onCloseGap}
+      transitions={transitionsByTrack.get(track.id) ?? NO_TRANSITIONS}
+      junctions={junctionsByTrack.get(track.id) ?? NO_JUNCTIONS}
+      selectedTransitionId={props.selectedTransitionId}
+      transitionDragging={props.transitionDragging}
+      transitionHandlers={props.transitionHandlers}
+      onTransitionDrop={onTransitionDrop}
     />
   );
   const videoTracks = tracks.filter((t) => t.kind === 'video');
@@ -676,6 +720,8 @@ export function Timeline(props: TimelineProps) {
 
 const ZOOM_STEP = 1.2;
 const NO_CLIPS: Clip[] = [];
+const NO_TRANSITIONS: PlacedTransition[] = [];
+const NO_JUNCTIONS: Junction[] = [];
 
 /** Fantasma do destino a partir do plano de posicionamento (D-054). */
 export function ghostFor(

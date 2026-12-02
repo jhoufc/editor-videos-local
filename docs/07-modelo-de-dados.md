@@ -42,3 +42,6 @@ Sem mudança de schema: continua 4. Camadas são derivadas de faixas, clipes e `
 
 ## Schema 6 (CARTA 007)
 `schemaVersion` = 6. Novos em `Project`: `transcripts`, `captions` e `captionStyle`. Migração 5→6: listas vazias e estilo derivado do formato; campos desconhecidos preservados. Formato completo em `docs/21`.
+
+## Schema 8 (CARTA 008)
+`schemaVersion` = 8. Novo em `Project`: `transitions[]` com `{id, kind, durationUs, fromClipId, toClipId}` (sem `trackId`: é a faixa dos clipes). Migração 7→8: lista vazia; campos desconhecidos preservados. Ao abrir, transições malformadas ou que não cabem mais são descartadas e contadas, sem impedir a abertura. Em memória, o `RenderPlan` ganhou camadas `transition` (janela inteira + recorte da fatia) e os segmentos de áudio ganharam `leadSamples` e `fades`. Formato completo em `docs/22`.

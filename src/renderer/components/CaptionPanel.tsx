@@ -14,6 +14,7 @@ import {
   type TextTemplateId,
 } from '../../domain/speech';
 import { formatTimecode, formatUs } from '../../domain/time';
+import { Note, PanelHeader, Row, Section, Toggle } from './panel-kit';
 
 export interface CaptionPanelHandlers {
   onText(id: string, text: string): void;
@@ -32,6 +33,73 @@ const ALIGNMENTS: { id: CaptionAlign; label: string }[] = [
   { id: 'right', label: 'Direita' },
 ];
 
+/** Campo inteiro confirmado ao sair; fora dos limites é ignorado (o domínio valida). */
+function IntField({
+  label,
+  value,
+  min,
+  max,
+  suffix,
+  testId,
+  onCommit,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  suffix?: string;
+  testId: string;
+  onCommit(value: number): void;
+}) {
+  return (
+    <label className="field">
+      <span className="field-label">{label}</span>
+      <span className="field-input">
+        <input
+          key={`${testId}-${value}`}
+          type="number"
+          min={min}
+          max={max}
+          defaultValue={value}
+          data-testid={testId}
+          onBlur={(e) => {
+            const n = Math.round(Number(e.currentTarget.value));
+            if (Number.isFinite(n) && n >= min && n <= max && n !== value) onCommit(n);
+          }}
+        />
+        {suffix && <span className="field-suffix">{suffix}</span>}
+      </span>
+    </label>
+  );
+}
+
+function ColorField({
+  label,
+  value,
+  testId,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  testId: string;
+  onChange(value: string): void;
+}) {
+  return (
+    <label className="field">
+      <span className="field-label">{label}</span>
+      <span className="color-field">
+        <input
+          type="color"
+          value={value}
+          data-testid={testId}
+          onChange={(e) => onChange(e.currentTarget.value)}
+        />
+        <span className="color-value">{value.toUpperCase()}</span>
+      </span>
+    </label>
+  );
+}
+
 /** Propriedades da legenda selecionada (T17, T18). O domínio valida cada valor. */
 export function CaptionPanel({
   project,
@@ -45,18 +113,18 @@ export function CaptionPanel({
   const style = resolveCaptionStyle(caption, project.captionStyle);
   const [text, setText] = useState(caption.text);
   const set = (change: Partial<CaptionStyle>) => handlers.onStyle(caption.id, change);
-  const number = (value: string, min: number, max: number, apply: (n: number) => void) => {
-    const n = Math.round(Number(value));
-    if (Number.isFinite(n) && n >= min && n <= max) apply(n);
-  };
+  const isTitle = caption.kind === 'title';
+  const firstLine = caption.text.split('\n')[0]?.trim() || (isTitle ? 'Texto' : 'Legenda');
 
   return (
     <div className="props-body" data-testid="caption-properties">
-      <section className="props-section">
-        <h3>{caption.kind === 'title' ? 'Texto' : 'Legenda'}</h3>
-        {caption.kind === 'title' && (
-          <label className="field">
-            <span className="field-label">Modelo</span>
+      <PanelHeader kind={isTitle ? 'title' : 'caption'} title={firstLine}>
+        {formatTimecode(caption.startUs, project.fps)} · {formatUs(caption.endUs - caption.startUs)}
+      </PanelHeader>
+
+      <Section title="Texto">
+        {isTitle && (
+          <Row label="Modelo">
             <select
               value=""
               data-testid="text-template"
@@ -72,7 +140,7 @@ export function CaptionPanel({
                 </option>
               ))}
             </select>
-          </label>
+          </Row>
         )}
         <textarea
           className="caption-text"
@@ -86,32 +154,25 @@ export function CaptionPanel({
           }}
           onKeyDown={(e) => e.stopPropagation()}
         />
-        <dl className="props-facts">
-          <dt>Início</dt>
-          <dd>{formatTimecode(caption.startUs, project.fps)}</dd>
-          <dt>Duração</dt>
-          <dd>{formatUs(caption.endUs - caption.startUs)}</dd>
-        </dl>
         {caption.link?.lost && (
-          <p className="props-note" role="alert" data-testid="caption-lost">
-            Esta fala saiu dos clipes da timeline, então a legenda não aparece.
-            <button onClick={() => handlers.onUnlink(caption.id)}>Manter onde está</button>
-          </p>
+          <Note tone="warning" role="alert" testId="caption-lost">
+            Esta fala saiu dos clipes da timeline, então a legenda não aparece.{' '}
+            <button className="small" onClick={() => handlers.onUnlink(caption.id)}>
+              Manter onde está
+            </button>
+          </Note>
         )}
-        <label className="props-check">
-          <input
-            type="checkbox"
-            checked={caption.visible}
-            data-testid="caption-visible"
-            onChange={(e) => handlers.onVisible(caption.id, e.currentTarget.checked)}
-          />
-          Visível
-        </label>
-      </section>
-      <section className="props-section" aria-label="Aparência">
-        <h3>Aparência</h3>
-        <label className="field">
-          <span className="field-label">Fonte</span>
+        <Toggle
+          label="Visível"
+          checked={caption.visible}
+          testId="caption-visible"
+          onChange={(visible) => handlers.onVisible(caption.id, visible)}
+        />
+        <Note>Duplo clique no texto edita no monitor. Enter quebra a linha.</Note>
+      </Section>
+
+      <Section title="Letra" label="Aparência">
+        <Row label="Fonte">
           <select
             value={style.fontId}
             data-testid="caption-font"
@@ -123,84 +184,43 @@ export function CaptionPanel({
               </option>
             ))}
           </select>
-        </label>
-        <div className="field-grid">
-          <label className="field">
-            <span className="field-label">Tamanho</span>
-            <input
-              key={`size-${style.fontSize}`}
-              type="number"
-              min={MIN_CAPTION_FONT}
-              max={MAX_CAPTION_FONT}
-              defaultValue={style.fontSize}
-              data-testid="caption-size"
-              onBlur={(e) =>
-                number(e.currentTarget.value, MIN_CAPTION_FONT, MAX_CAPTION_FONT, (fontSize) =>
-                  fontSize !== style.fontSize ? set({ fontSize }) : undefined,
-                )
-              }
-            />
-          </label>
-          <label className="field">
-            <span className="field-label">Cor</span>
-            <input
-              type="color"
-              value={style.color}
-              data-testid="caption-color"
-              onChange={(e) => set({ color: e.currentTarget.value })}
-            />
-          </label>
-          <label className="field">
-            <span className="field-label">Contorno</span>
-            <input
-              key={`outline-${style.outlineWidth}`}
-              type="number"
-              min={0}
-              max={MAX_CAPTION_OUTLINE}
-              defaultValue={style.outlineWidth}
-              data-testid="caption-outline"
-              onBlur={(e) =>
-                number(e.currentTarget.value, 0, MAX_CAPTION_OUTLINE, (outlineWidth) =>
-                  outlineWidth !== style.outlineWidth ? set({ outlineWidth }) : undefined,
-                )
-              }
-            />
-          </label>
-          <label className="field">
-            <span className="field-label">Cor do contorno</span>
-            <input
-              type="color"
-              value={style.outlineColor}
-              data-testid="caption-outline-color"
-              onChange={(e) => set({ outlineColor: e.currentTarget.value })}
-            />
-          </label>
-          <label className="field">
-            <span className="field-label">Posição X %</span>
-            <input
-              key={`x-${style.x}`}
-              type="number"
-              min={0}
-              max={100}
-              defaultValue={Math.round(style.x * 100)}
-              data-testid="caption-x"
-              onBlur={(e) => number(e.currentTarget.value, 0, 100, (v) => set({ x: v / 100 }))}
-            />
-          </label>
-          <label className="field">
-            <span className="field-label">Posição Y %</span>
-            <input
-              key={`y-${style.y}`}
-              type="number"
-              min={0}
-              max={100}
-              defaultValue={Math.round(style.y * 100)}
-              data-testid="caption-y"
-              onBlur={(e) => number(e.currentTarget.value, 0, 100, (v) => set({ y: v / 100 }))}
-            />
-          </label>
+        </Row>
+        <div className="field-grid two">
+          <IntField
+            label="Tamanho"
+            value={style.fontSize}
+            min={MIN_CAPTION_FONT}
+            max={MAX_CAPTION_FONT}
+            suffix="px"
+            testId="caption-size"
+            onCommit={(fontSize) => set({ fontSize })}
+          />
+          <ColorField
+            label="Cor"
+            value={style.color}
+            testId="caption-color"
+            onChange={(color) => set({ color })}
+          />
+          <IntField
+            label="Contorno"
+            value={style.outlineWidth}
+            min={0}
+            max={MAX_CAPTION_OUTLINE}
+            suffix="px"
+            testId="caption-outline"
+            onCommit={(outlineWidth) => set({ outlineWidth })}
+          />
+          <ColorField
+            label="Cor do contorno"
+            value={style.outlineColor}
+            testId="caption-outline-color"
+            onChange={(outlineColor) => set({ outlineColor })}
+          />
         </div>
-        <div className="props-actions" role="group" aria-label="Alinhamento">
+      </Section>
+
+      <Section title="Posição">
+        <div className="segmented" role="group" aria-label="Alinhamento">
           {ALIGNMENTS.map((a) => (
             <button
               key={a.id}
@@ -212,21 +232,90 @@ export function CaptionPanel({
             </button>
           ))}
         </div>
-        <div className="props-actions">
-          <button onClick={() => set({ x: 0.5, y: 0.5 })} data-testid="caption-center">
-            Centralizar
-          </button>
-          {caption.kind === 'caption' && (
-            <button
-              onClick={() => handlers.onResetStyle(caption.id)}
-              disabled={Object.keys(caption.style).length === 0}
-              data-testid="caption-reset"
-            >
-              Restaurar padrão
-            </button>
-          )}
+        <div className="field-grid two">
+          <IntField
+            label="Horizontal"
+            value={Math.round(style.x * 100)}
+            min={0}
+            max={100}
+            suffix="%"
+            testId="caption-x"
+            onCommit={(v) => set({ x: v / 100 })}
+          />
+          <IntField
+            label="Vertical"
+            value={Math.round(style.y * 100)}
+            min={0}
+            max={100}
+            suffix="%"
+            testId="caption-y"
+            onCommit={(v) => set({ y: v / 100 })}
+          />
         </div>
-        {caption.kind === 'caption' && (
+        <button onClick={() => set({ x: 0.5, y: 0.5 })} data-testid="caption-center">
+          Centralizar no quadro
+        </button>
+      </Section>
+
+      <Section title="Efeitos">
+        <Toggle
+          label="Preencher as letras"
+          checked={style.fill}
+          testId="text-fill"
+          onChange={(checked) =>
+            set(
+              checked || style.outlineWidth > 0
+                ? { fill: checked }
+                : { fill: false, outlineWidth: Math.max(2, Math.round(style.fontSize * 0.04)) },
+            )
+          }
+        />
+        {!style.fill && <Note>Sem preenchimento: só o contorno das letras aparece.</Note>}
+        <Toggle
+          label="Sombra"
+          checked={style.shadow}
+          disabled={!style.fill}
+          testId="text-shadow"
+          onChange={(shadow) => set({ shadow })}
+        />
+        <Toggle
+          label="Fundo atrás do texto"
+          checked={style.box}
+          testId="text-box-toggle"
+          onChange={(box) => set({ box })}
+        />
+        {style.box && (
+          <div className="field-grid two">
+            <ColorField
+              label="Cor do fundo"
+              value={style.boxColor}
+              testId="text-box-color"
+              onChange={(boxColor) => set({ boxColor })}
+            />
+            <IntField
+              label="Opacidade"
+              value={style.boxOpacity}
+              min={0}
+              max={100}
+              suffix="%"
+              testId="text-box-opacity"
+              onCommit={(boxOpacity) => set({ boxOpacity })}
+            />
+            <IntField
+              label="Margem"
+              value={style.boxPadding}
+              min={0}
+              max={200}
+              suffix="px"
+              testId="text-box-padding"
+              onCommit={(boxPadding) => set({ boxPadding })}
+            />
+          </div>
+        )}
+      </Section>
+
+      {!isTitle && (
+        <Section title="Estilo padrão" defaultOpen={false}>
           <button
             onClick={() => handlers.onPromoteStyle(caption.id)}
             title="Legendas sem ajustes próprios passam a usar este visual."
@@ -234,92 +323,22 @@ export function CaptionPanel({
           >
             Usar como estilo padrão
           </button>
-        )}
-      </section>
-      <section className="props-section" aria-label="Efeitos">
-        <h3>Efeitos</h3>
-        <label className="props-check">
-          <input
-            type="checkbox"
-            checked={style.fill}
-            data-testid="text-fill"
-            onChange={(e) =>
-              set(
-                e.currentTarget.checked || style.outlineWidth > 0
-                  ? { fill: e.currentTarget.checked }
-                  : { fill: false, outlineWidth: Math.max(2, Math.round(style.fontSize * 0.04)) },
-              )
-            }
-          />
-          Preencher as letras (desmarcado = só contorno)
-        </label>
-        <label className="props-check">
-          <input
-            type="checkbox"
-            checked={style.shadow}
-            disabled={!style.fill}
-            data-testid="text-shadow"
-            onChange={(e) => set({ shadow: e.currentTarget.checked })}
-          />
-          Sombra
-        </label>
-        <label className="props-check">
-          <input
-            type="checkbox"
-            checked={style.box}
-            data-testid="text-box-toggle"
-            onChange={(e) => set({ box: e.currentTarget.checked })}
-          />
-          Fundo atrás do texto
-        </label>
-        {style.box && (
-          <div className="field-grid">
-            <label className="field">
-              <span className="field-label">Cor do fundo</span>
-              <input
-                type="color"
-                value={style.boxColor}
-                data-testid="text-box-color"
-                onChange={(e) => set({ boxColor: e.currentTarget.value })}
-              />
-            </label>
-            <label className="field">
-              <span className="field-label">Opacidade %</span>
-              <input
-                key={`op-${style.boxOpacity}`}
-                type="number"
-                min={0}
-                max={100}
-                defaultValue={style.boxOpacity}
-                data-testid="text-box-opacity"
-                onBlur={(e) =>
-                  number(e.currentTarget.value, 0, 100, (boxOpacity) => set({ boxOpacity }))
-                }
-              />
-            </label>
-            <label className="field">
-              <span className="field-label">Margem</span>
-              <input
-                key={`pad-${style.boxPadding}`}
-                type="number"
-                min={0}
-                max={200}
-                defaultValue={style.boxPadding}
-                data-testid="text-box-padding"
-                onBlur={(e) =>
-                  number(e.currentTarget.value, 0, 200, (boxPadding) => set({ boxPadding }))
-                }
-              />
-            </label>
-          </div>
-        )}
-        <p className="props-note">Duplo clique no texto edita no monitor. Enter quebra a linha.</p>
-      </section>
-      <section className="props-section">
+          <button
+            onClick={() => handlers.onResetStyle(caption.id)}
+            disabled={Object.keys(caption.style).length === 0}
+            data-testid="caption-reset"
+          >
+            Restaurar padrão
+          </button>
+          <Note>O estilo padrão vale para todas as legendas sem ajustes próprios.</Note>
+        </Section>
+      )}
+
+      <div className="panel-footer">
         <button className="danger" onClick={() => handlers.onRemove(caption.id)}>
-          {caption.kind === 'title' ? 'Excluir texto' : 'Excluir legenda'}
+          {isTitle ? 'Excluir texto' : 'Excluir legenda'}
         </button>
-      </section>
+      </div>
     </div>
   );
 }

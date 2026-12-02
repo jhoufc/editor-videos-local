@@ -1,35 +1,49 @@
 /**
  * Controlador de reprodução: ÚNICA fonte do tempo atual (playhead).
  *
- * Imagem (D-080): um <video> por faixa de vídeo, SEMPRE mudo. As camadas de `resolveLayers`
- * são empilhadas por z-index, cada uma com sua transformação e com playbackRate = velocidade
- * do clipe. Só este controlador define tempo, fonte e seek: o React apenas monta os elementos.
- * Som (D-035/D-037): um <audio> por faixa (vídeo e áudio) toca a fonte que
- * `resolveAudioSources` indica para aquela faixa — inclusive vídeos encobertos —
- * e passa pelo grafo de mixagem (ganho, limitador, clipper). Como o <video> é mudo,
- * nenhuma mídia toca duas vezes.
+ * Imagem (D-080): cada faixa de vídeo tem até dois <video> ("slots"), SEMPRE mudos. Fora
+ * das transições só um é usado; numa transição (CARTA 008, docs/22) os dois mostram os
+ * lados, e a aparência vem de `transitionVisual` — a mesma função da exportação — aplicada
+ * ao invólucro de cada <video> (opacidade, recorte, deslocamento) com soma aditiva
+ * (`plus-lighter`) dentro do grupo isolado da faixa. Só este controlador define tempo,
+ * fonte, seek e estilo: o React apenas monta os elementos.
+ * Som (D-035/D-037/D-101): até duas vozes por faixa (<audio>), escravas do relógio, com
+ * ganho da faixa × rampa da transição, ligadas ao grafo de mixagem.
  *
- * Relógio (D-039, D-080): o tempo vem do <video> da camada SUPERIOR
- * (t = início + (tempo_mídia − entrada) / velocidade); em lacunas, do relógio de
- * parede. Camadas inferiores e vozes de áudio são escravas: desvio > 40 ms → ajuste fino
- * de taxa (±4%); > 200 ms → seek, no máximo um a cada 800 ms por elemento.
+ * Relógio (D-039, D-080): o tempo vem do <video> do clipe atual da camada SUPERIOR
+ * (t = início + (tempo_mídia − entrada) / velocidade); em lacunas, do relógio de parede.
+ * Demais slots e vozes são escravos: desvio > 40 ms → ajuste fino de taxa (±4%);
+ * > 200 ms → seek, no máximo um a cada 800 ms por elemento. Lado sem material fica parado.
  *
- * Precisão (D-020): quadro exibido é melhor esforço do Chromium; troca de clipe
- * custa um seek (não é gapless, P-012).
+ * Transições (R8): o slot livre da faixa é posicionado no lado que entra até 1 s antes da
+ * janela, escondido, para que a troca não custe um seek. Uma faixa em transição conta duas
+ * decodificações no limite de camadas.
+ *
+ * Precisão (D-020): quadro exibido é melhor esforço do Chromium; troca de clipe sem
+ * transição custa um seek (não é gapless, P-012).
  */
 import { sequenceDurationUs } from '../../domain/edit';
 import { activeMatte, type ClipMatte } from '../../domain/matte';
 import {
-  resolveAudioSources,
-  resolveLayers,
+  resolveAudioVoices,
   resolvePreview,
+  resolveVisualTracks,
   sourceToTimelineUs,
   type PreviewTarget,
-  type VideoLayer,
+  type VisualPart,
+  type VisualTrack,
 } from '../../domain/preview';
 import type { Clip, MediaAsset, Project } from '../../domain/project';
 import { frameContaining, frameDurationUs, frameToUs, US_PER_SECOND } from '../../domain/time';
 import { previewCss, type ClipTransform } from '../../domain/transform';
+import {
+  availableSource,
+  effectiveTransitions,
+  isBetweenKind,
+  sideAt,
+  transitionVisual,
+  type SideVisual,
+} from '../../domain/transitions';
 import { AudioEngine } from './audio-engine';
 import { DRIFT, mediaErrorMessage, nudgedRate } from './mix';
 
@@ -75,22 +89,36 @@ const matteKey = (matte: ClipMatte) => `matte|${matte.resultId}`;
 /** O resultado começa no início do trecho processado, não no da mídia. */
 const imageOffsetUs = (clip: Clip) => activeMatte(clip)?.rangeStartUs ?? 0;
 const METER_INTERVAL_MS = 60;
+/** Antecedência com que o lado que entra numa transição é posicionado (R8). */
+export const TRANSITION_PRELOAD_US = 1_000_000;
+/** Sufixo da segunda voz de áudio de uma faixa (transições). */
+export const AUX_VOICE = '#b';
 /**
  * Hipótese prática: decodificadores simultâneos custam caro. Acima disto a prévia mantém as
- * camadas superiores e avisa; a exportação inclui todas.
+ * camadas superiores e avisa; a exportação inclui todas. Faixa em transição conta 2.
  */
 export const MAX_PREVIEW_LAYERS = 4;
 
-/** Superfície de imagem de uma faixa. */
-interface Surface {
+/** Um <video> de uma faixa. */
+interface Slot {
   el: HTMLVideoElement;
   /** Fonte carregada no elemento. */
   url: string | null;
   /** Clipe posicionado; null força um seek na próxima renderização. */
   clipId: string | null;
+  /** Clipe posicionado de antemão (escondido) para a próxima transição. */
+  preloadClipId: string | null;
   lastHardSeekMs: number;
   onError: () => void;
 }
+
+interface TrackSurface {
+  slots: (Slot | undefined)[];
+  /** Grupo isolado da faixa (empilhamento) e cor sólida dos mergulhos. */
+  root: HTMLElement | null;
+  dip: HTMLElement | null;
+}
+
 const EMPTY_METERS: MeterSnapshot = {
   tracks: {},
   tracksHold: {},
@@ -100,6 +128,40 @@ const EMPTY_METERS: MeterSnapshot = {
   postHold: 0,
   reductionDb: 0,
   minReductionDb: 0,
+};
+
+const visualKey = (shown: VisualTrack[]) =>
+  shown
+    .map((v) => `${v.track.id}:${v.parts.map((p) => `${p.role}${p.clip.id}`).join(',')}`)
+    .join('|');
+
+/** Estilo do invólucro de um lado (coordenadas do canvas: o invólucro tem o tamanho dele). */
+function styleSide(wrap: HTMLElement | null, side: SideVisual | null, additive: boolean): void {
+  if (!wrap) return;
+  const set = (key: 'opacity' | 'clipPath' | 'transform' | 'mixBlendMode', value: string) => {
+    if (wrap.style[key] !== value) wrap.style[key] = value;
+  };
+  if (!side) {
+    set('opacity', '0');
+    return;
+  }
+  set('opacity', side.opacity >= 1 ? '' : side.opacity.toFixed(4));
+  const left = side.clipLeft * 100;
+  const right = (1 - side.clipRight) * 100;
+  set(
+    'clipPath',
+    left <= 0 && right <= 0 ? '' : `inset(0 ${right.toFixed(3)}% 0 ${left.toFixed(3)}%)`,
+  );
+  set('transform', side.shiftX === 0 ? '' : `translateX(${(side.shiftX * 100).toFixed(3)}%)`);
+  set('mixBlendMode', additive ? 'plus-lighter' : '');
+}
+
+const resetSide = (wrap: HTMLElement | null) => {
+  if (!wrap) return;
+  wrap.style.opacity = '';
+  wrap.style.clipPath = '';
+  wrap.style.transform = '';
+  wrap.style.mixBlendMode = '';
 };
 
 export class PlaybackController {
@@ -114,9 +176,11 @@ export class PlaybackController {
   private meters: MeterSnapshot = EMPTY_METERS;
   private readonly listeners = new Set<Listener>();
   private readonly meterListeners = new Set<Listener>();
-  private readonly surfaces = new Map<string, Surface>();
-  /** Faixa da camada superior: dona do relógio da prévia. */
-  private primaryTrackId: string | null = null;
+  private readonly surfaces = new Map<string, TrackSurface>();
+  /** Slot do clipe atual da camada superior: dono do relógio da prévia. */
+  private primarySlot: Slot | null = null;
+  /** Por faixa: clipe → slot que o mostra (resultado da última renderização). */
+  private assignment = new Map<string, Map<string, Slot>>();
   private layerKey = '';
   private project: Project | null = null;
   private readonly urls = new Map<string, string | { error: string }>();
@@ -131,6 +195,11 @@ export class PlaybackController {
   private readonly voiceErrorHandlers = new Map<string, () => void>();
   private readonly lastHardSeekMs = new Map<string, number>();
   private readonly audioErrors = new Map<string, string>(); // assetKey → mensagem
+
+  private allSlots(): Slot[] {
+    return [...this.surfaces.values()].flatMap((s) => s.slots.filter((x): x is Slot => !!x));
+  }
+
   /**
    * Solta os arquivos abertos pelos elementos de mídia ao fechar/trocar de projeto:
    * no Windows um arquivo aberto não pode ser movido/renomeado (achado da CARTA 004).
@@ -141,10 +210,11 @@ export class PlaybackController {
       el.removeAttribute('src');
       el.load();
     };
-    for (const surface of this.surfaces.values()) {
-      release(surface.el);
-      surface.url = null;
-      surface.clipId = null;
+    for (const slot of this.allSlots()) {
+      release(slot.el);
+      slot.url = null;
+      slot.clipId = null;
+      slot.preloadClipId = null;
     }
     for (const el of this.audioEls.values()) {
       release(el);
@@ -193,73 +263,119 @@ export class PlaybackController {
   }
 
   // ---- ligação com React ----
-  attachSurface(trackId: string, el: HTMLVideoElement | null): void {
-    const previous = this.surfaces.get(trackId);
+  private surface(trackId: string): TrackSurface {
+    let surface = this.surfaces.get(trackId);
+    if (!surface) {
+      surface = { slots: [], root: null, dip: null };
+      this.surfaces.set(trackId, surface);
+    }
+    return surface;
+  }
+
+  /** <video> de uma faixa: slot 0 (principal) ou 1 (lado extra das transições). */
+  attachSurface(trackId: string, el: HTMLVideoElement | null, slot: 0 | 1 = 0): void {
+    const surface = this.surface(trackId);
+    const previous = surface.slots[slot];
     if (previous?.el === el) return;
     if (previous) {
       previous.el.removeEventListener('error', previous.onError);
       previous.el.pause();
       previous.el.removeAttribute('src');
       previous.el.load();
-      this.surfaces.delete(trackId);
-      if (this.primaryTrackId === trackId) this.setPrimary(null);
+      surface.slots[slot] = undefined;
+      if (this.primarySlot === previous) this.setPrimary(null);
+      this.assignment.delete(trackId);
     }
-    if (!el) return;
+    if (!el) {
+      if (!surface.slots.some(Boolean) && !surface.root) this.surfaces.delete(trackId);
+      return;
+    }
     el.muted = true; // o som vem das vozes do mixer (sem duplicação)
     el.style.visibility = 'hidden';
     el.dataset.testid = 'preview-layer';
-    const onError = () => this.onSurfaceError(trackId);
+    const onError = () => this.onSurfaceError(trackId, slot);
     el.addEventListener('error', onError);
-    this.surfaces.set(trackId, { el, url: null, clipId: null, lastHardSeekMs: 0, onError });
+    surface.slots[slot] = {
+      el,
+      url: null,
+      clipId: null,
+      preloadClipId: null,
+      lastHardSeekMs: 0,
+      onError,
+    };
     this.renderVideo(this.snapshot.playing);
   }
 
-  /** Mídia exibida na superfície da faixa agora (para medir a proporção decodificada). */
-  assetOnSurface(trackId: string): string | undefined {
-    return this.layers().find((l) => l.track.id === trackId)?.asset.id;
+  /** Grupo da faixa no monitor: empilhamento e cor dos mergulhos (Escurecer/Clarear). */
+  attachTrackLayer(trackId: string, parts: { root: HTMLElement; dip: HTMLElement } | null): void {
+    const surface = this.surface(trackId);
+    surface.root = parts?.root ?? null;
+    surface.dip = parts?.dip ?? null;
+    if (!parts && !surface.slots.some(Boolean)) this.surfaces.delete(trackId);
+    else this.renderVideo(this.snapshot.playing);
   }
 
-  private setPrimary(trackId: string | null): void {
-    if (this.primaryTrackId === trackId) return;
-    const before = this.primaryTrackId && this.surfaces.get(this.primaryTrackId);
-    if (before) before.el.dataset.testid = 'preview-layer';
-    this.primaryTrackId = trackId;
-    const after = trackId && this.surfaces.get(trackId);
-    if (after) after.el.dataset.testid = 'preview-video';
+  /** Mídia exibida num slot da faixa agora (para medir a proporção decodificada). */
+  assetOnSurface(trackId: string, slot: 0 | 1 = 0): string | undefined {
+    const target = this.surfaces.get(trackId)?.slots[slot];
+    const map = this.assignment.get(trackId);
+    if (!target || !map || !this.project) return undefined;
+    const clipId = [...map.entries()].find(([, s]) => s === target)?.[0];
+    return this.project.clips.find((c) => c.id === clipId)?.assetId;
   }
 
-  private get primary(): Surface | undefined {
-    return this.primaryTrackId ? this.surfaces.get(this.primaryTrackId) : undefined;
+  private setPrimary(slot: Slot | null): void {
+    if (this.primarySlot === slot) return;
+    if (this.primarySlot) this.primarySlot.el.dataset.testid = 'preview-layer';
+    this.primarySlot = slot;
+    if (slot) slot.el.dataset.testid = 'preview-video';
+  }
+
+  private get primary(): Slot | undefined {
+    return this.primarySlot ?? undefined;
   }
 
   private forgetPositions(): void {
-    for (const surface of this.surfaces.values()) surface.clipId = null;
+    for (const slot of this.allSlots()) {
+      slot.clipId = null;
+      slot.preloadClipId = null;
+    }
   }
 
-  /** Camadas que a prévia mostra agora, de baixo para cima. */
-  private layers(): VideoLayer[] {
-    if (!this.project) return [];
-    return resolveLayers(this.project, this.snapshot.timeUs).slice(-MAX_PREVIEW_LAYERS);
+  /** Faixas que a prévia mostra agora (de baixo para cima), dentro do limite. */
+  private visuals(): { shown: VisualTrack[]; omitted: number } {
+    if (!this.project) return { shown: [], omitted: 0 };
+    const all = resolveVisualTracks(this.project, this.snapshot.timeUs);
+    let budget = MAX_PREVIEW_LAYERS;
+    let cut = all.length;
+    for (let i = all.length - 1; i >= 0; i--) {
+      const cost = all[i]!.parts.length;
+      if (cost > budget) break;
+      budget -= cost;
+      cut = i;
+    }
+    return { shown: all.slice(cut), omitted: cut };
   }
 
-  attachAudio(trackId: string, el: HTMLAudioElement | null): void {
-    const previous = this.audioEls.get(trackId);
+  /** Áudio: <audio> principal (`trackId`) ou extra (`trackId#b`). */
+  attachAudio(key: string, el: HTMLAudioElement | null): void {
+    const previous = this.audioEls.get(key);
     if (previous === el) return;
     if (previous) {
       previous.pause();
-      const handler = this.voiceErrorHandlers.get(trackId);
+      const handler = this.voiceErrorHandlers.get(key);
       if (handler) previous.removeEventListener('error', handler);
-      this.engine.detach(trackId);
-      this.audioEls.delete(trackId);
+      this.engine.detach(key);
+      this.audioEls.delete(key);
     }
     if (!el) return;
     el.crossOrigin = 'anonymous';
     el.preservesPitch = true;
     const handler = () => this.onVoiceError(el);
     el.addEventListener('error', handler);
-    this.voiceErrorHandlers.set(trackId, handler);
-    this.audioEls.set(trackId, el);
-    this.engine.attach(trackId, el);
+    this.voiceErrorHandlers.set(key, handler);
+    this.audioEls.set(key, el);
+    this.engine.attach(key, el);
     this.syncAudio(this.snapshot.playing);
   }
 
@@ -294,13 +410,13 @@ export class PlaybackController {
 
   /**
    * Rascunho visual do clipe (null = voltar ao valor do projeto). Só altera o estilo do
-   * <video> da camada: não dispara seek, não toca no grafo de áudio nem cria processos.
+   * <video>: não dispara seek, não toca no grafo de áudio nem cria processos.
    */
   previewTransform(clipId: string, transform: ClipTransform | null): void {
     this.transformDraft = transform ? { clipId, transform } : null;
-    const layer = this.layers().find((l) => l.clip.id === clipId);
-    const surface = layer && this.surfaces.get(layer.track.id);
-    if (layer && surface) this.applyTransform(surface.el, layer.clip);
+    const clip = this.project?.clips.find((c) => c.id === clipId);
+    const slot = this.assignment.get(clip?.trackId ?? '')?.get(clipId);
+    if (clip && slot) this.applyTransform(slot.el, clip);
   }
 
   /** O mesmo modelo da exportação (doc 17): a imagem exibida é o próprio elemento. */
@@ -354,7 +470,7 @@ export class PlaybackController {
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.rafId = null;
     this.cancelFrameCallback();
-    for (const surface of this.surfaces.values()) surface.el.pause();
+    for (const slot of this.allSlots()) slot.el.pause();
     for (const el of this.audioEls.values()) el.pause();
     if (this.snapshot.playing) {
       this.update({ playing: false });
@@ -371,7 +487,10 @@ export class PlaybackController {
 
   dispose(): void {
     this.pause();
-    for (const id of [...this.surfaces.keys()]) this.attachSurface(id, null);
+    for (const [id, surface] of [...this.surfaces]) {
+      surface.slots.forEach((_, i) => this.attachSurface(id, null, i as 0 | 1));
+      this.attachTrackLayer(id, null);
+    }
     for (const id of [...this.audioEls.keys()]) this.attachAudio(id, null);
     this.engine.dispose();
     this.listeners.clear();
@@ -379,22 +498,30 @@ export class PlaybackController {
   }
 
   // ---- erros de decodificação ----
-  private onSurfaceError(trackId: string): void {
-    const surface = this.surfaces.get(trackId);
-    if (!surface?.url || !this.project) return;
-    const layer = this.layers().find((l) => l.track.id === trackId);
-    const code = surface.el.error?.code;
-    const stops = trackId === this.primaryTrackId;
-    surface.url = null;
-    surface.clipId = null;
+  private partOnSlot(trackId: string, slot: Slot): VisualPart | undefined {
+    const map = this.assignment.get(trackId);
+    const clipId = map && [...map.entries()].find(([, s]) => s === slot)?.[0];
+    return this.visuals()
+      .shown.find((v) => v.track.id === trackId)
+      ?.parts.find((p) => p.clip.id === clipId);
+  }
+
+  private onSurfaceError(trackId: string, index: 0 | 1): void {
+    const slot = this.surfaces.get(trackId)?.slots[index];
+    if (!slot?.url || !this.project) return;
+    const part = this.partOnSlot(trackId, slot);
+    const code = slot.el.error?.code;
+    const stops = slot === this.primarySlot;
+    slot.url = null;
+    slot.clipId = null;
     // Falha numa camada inferior não interrompe a reprodução das demais.
     if (stops) this.pause();
-    if (!layer) return;
-    const matte = activeMatte(layer.clip);
-    this.urls.set(matte ? matteKey(matte) : assetKey(layer.asset), {
+    if (!part) return;
+    const matte = activeMatte(part.clip);
+    this.urls.set(matte ? matteKey(matte) : assetKey(part.asset), {
       error: mediaErrorMessage('video', code),
     });
-    if (code === 2 && !matte) this.recheckAsset(layer.asset);
+    if (code === 2 && !matte) this.recheckAsset(part.asset);
     this.render(this.snapshot.playing);
   }
 
@@ -454,126 +581,229 @@ export class PlaybackController {
     return cached;
   }
 
-  /** Vozes: uma por faixa, escravas do relógio, com ganho do contrato (mute = 0). */
+  /**
+   * Vozes: até duas por faixa, escravas do relógio. Ganho = volume da faixa (ou o rascunho
+   * do arraste) × rampa da transição; mudo = 0.
+   */
   private syncAudio(playing: boolean): void {
     if (!this.project) {
       for (const el of this.audioEls.values()) el.pause();
       return;
     }
     const now = performance.now();
-    const sources = new Map(
-      resolveAudioSources(this.project, this.snapshot.timeUs).map((s) => [s.track.id, s]),
-    );
+    const voices = resolveAudioVoices(this.project, this.snapshot.timeUs);
     for (const track of this.project.tracks) {
-      const gain = this.gainOverride.get(track.id);
-      const muted = track.muted;
-      this.engine.setGain(track.id, muted ? 0 : (gain ?? track.volume));
-    }
-    for (const [trackId, el] of this.audioEls) {
-      const src = sources.get(trackId);
-      if (!src) {
-        if (!el.paused) el.pause();
-        continue;
+      const keys = [track.id, `${track.id}${AUX_VOICE}`].filter((k) => this.audioEls.has(k));
+      const mine = voices.filter((v) => v.track.id === track.id);
+      // Afinidade: o elemento que já toca o clipe continua com ele (sem seek na troca).
+      const pairs = new Map<string, (typeof mine)[number]>();
+      for (const voice of mine) {
+        const key = keys.find(
+          (k) => !pairs.has(k) && this.audioEls.get(k)!.dataset.voiceClip === voice.clip.id,
+        );
+        if (key) pairs.set(key, voice);
       }
-      const key = assetKey(src.asset);
-      const cached = this.urlFor(src.asset);
-      if (cached === undefined || typeof cached !== 'string' || this.audioErrors.has(key)) {
-        if (!el.paused) el.pause();
-        continue;
+      for (const voice of mine) {
+        if ([...pairs.values()].includes(voice)) continue;
+        const key = keys.find((k) => !pairs.has(k));
+        if (key) pairs.set(key, voice);
       }
-      if (el.dataset.src !== cached) {
-        el.src = cached;
-        el.dataset.src = cached;
-        el.dataset.voiceClip = '';
-      }
-      const expected = toSeconds(src.sourceUs);
-      if (!playing) {
-        if (!el.paused) el.pause();
-        if (el.dataset.voiceClip !== src.clip.id || Math.abs(el.currentTime - expected) > 0.02) {
-          el.currentTime = expected;
-          el.dataset.voiceClip = src.clip.id;
+      const volume = track.muted ? 0 : (this.gainOverride.get(track.id) ?? track.volume);
+      for (const key of keys) {
+        const el = this.audioEls.get(key)!;
+        const voice = pairs.get(key);
+        if (!voice) {
+          this.engine.setGain(key, 0);
+          if (!el.paused) el.pause();
+          continue;
         }
-        el.playbackRate = src.speed;
-        continue;
-      }
-      if (el.dataset.voiceClip !== src.clip.id) {
-        el.currentTime = expected;
-        el.dataset.voiceClip = src.clip.id;
-        el.playbackRate = src.speed;
-        this.lastHardSeekMs.set(trackId, now);
-      } else if (!el.seeking && el.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
-        const drift = el.currentTime - expected;
-        const lastHard = this.lastHardSeekMs.get(trackId) ?? 0;
-        if (Math.abs(drift) > DRIFT.hardS && now - lastHard > DRIFT.hardCooldownMs) {
-          el.currentTime = expected;
-          el.playbackRate = src.speed;
-          this.lastHardSeekMs.set(trackId, now);
-        } else {
-          el.playbackRate = nudgedRate(src.speed, drift);
+        this.engine.setGain(key, volume * voice.envelope);
+        const assetK = assetKey(voice.asset);
+        const cached = this.urlFor(voice.asset);
+        if (cached === undefined || typeof cached !== 'string' || this.audioErrors.has(assetK)) {
+          if (!el.paused) el.pause();
+          continue;
         }
+        if (el.dataset.src !== cached) {
+          el.src = cached;
+          el.dataset.src = cached;
+          el.dataset.voiceClip = '';
+        }
+        const expected = toSeconds(voice.sourceUs);
+        if (!playing) {
+          if (!el.paused) el.pause();
+          if (
+            el.dataset.voiceClip !== voice.clip.id ||
+            Math.abs(el.currentTime - expected) > 0.02
+          ) {
+            el.currentTime = expected;
+            el.dataset.voiceClip = voice.clip.id;
+          }
+          el.playbackRate = voice.speed;
+          continue;
+        }
+        if (el.dataset.voiceClip !== voice.clip.id) {
+          el.currentTime = expected;
+          el.dataset.voiceClip = voice.clip.id;
+          el.playbackRate = voice.speed;
+          this.lastHardSeekMs.set(key, now);
+        } else if (!el.seeking && el.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+          const drift = el.currentTime - expected;
+          const lastHard = this.lastHardSeekMs.get(key) ?? 0;
+          if (Math.abs(drift) > DRIFT.hardS && now - lastHard > DRIFT.hardCooldownMs) {
+            el.currentTime = expected;
+            el.playbackRate = voice.speed;
+            this.lastHardSeekMs.set(key, now);
+          } else {
+            el.playbackRate = nudgedRate(voice.speed, drift);
+          }
+        }
+        if (el.paused) void el.play().catch(() => undefined);
       }
-      if (el.paused) void el.play().catch(() => undefined);
     }
   }
 
-  private hide(surface: Surface): void {
-    surface.el.pause();
-    surface.el.style.visibility = 'hidden';
-    surface.clipId = null;
+  private hide(slot: Slot): void {
+    slot.el.pause();
+    slot.el.style.visibility = 'hidden';
+    slot.clipId = null;
   }
 
-  /** Coloca cada superfície no estado correto para o tempo atual. */
+  /** Slot de cada parte: quem já mostra o clipe, depois quem já tem a mídia, depois o livre. */
+  private assign(surface: TrackSurface, parts: VisualPart[]): Map<string, Slot> {
+    const slots = surface.slots.filter((s): s is Slot => !!s);
+    const map = new Map<string, Slot>();
+    const taken = new Set<Slot>();
+    const pick = (part: VisualPart, test: (s: Slot) => boolean) => {
+      if (map.has(part.clip.id)) return;
+      const slot = slots.find((s) => !taken.has(s) && test(s));
+      if (slot) {
+        map.set(part.clip.id, slot);
+        taken.add(slot);
+      }
+    };
+    for (const p of parts) pick(p, (s) => s.clipId === p.clip.id || s.preloadClipId === p.clip.id);
+    for (const p of parts) {
+      const url = this.urls.get(
+        activeMatte(p.clip) ? matteKey(activeMatte(p.clip)!) : assetKey(p.asset),
+      );
+      pick(p, (s) => typeof url === 'string' && s.url === url);
+    }
+    for (const p of parts) pick(p, () => true);
+    return map;
+  }
+
+  /** Aparência da faixa: sem transição, invólucros neutros; com, `transitionVisual`. */
+  private applyLook(
+    surface: TrackSurface,
+    visual: VisualTrack | null,
+    map?: Map<string, Slot>,
+  ): void {
+    const wrapOf = (slot: Slot | undefined) =>
+      surface.root && slot ? (slot.el.parentElement as HTMLElement | null) : null;
+    const dip = surface.dip;
+    const transition = visual?.transition;
+    if (!transition || !map) {
+      for (const slot of surface.slots) resetSide(wrapOf(slot));
+      if (dip && dip.style.visibility !== 'hidden') dip.style.visibility = 'hidden';
+      return;
+    }
+    const kind = transition.transition.kind;
+    const look = transitionVisual(kind, transition.progress);
+    const additive = isBetweenKind(kind);
+    for (const part of visual.parts) {
+      const side = part.role === 'from' ? look.from : look.to;
+      styleSide(wrapOf(map.get(part.clip.id)), side, additive);
+    }
+    if (dip) {
+      if (look.color) {
+        dip.style.visibility = 'visible';
+        dip.style.background = look.color.hex;
+        dip.style.opacity = look.color.opacity.toFixed(4);
+        dip.style.mixBlendMode = 'plus-lighter';
+      } else if (dip.style.visibility !== 'hidden') {
+        dip.style.visibility = 'hidden';
+      }
+    }
+  }
+
+  /** Instante a mostrar com a imagem parada: meio do quadro, sem sair do material. */
+  private stillSourceUs(part: VisualPart): number {
+    if (part.frozen || !this.project) return part.sourceUs;
+    const half = Math.floor((frameDurationUs(this.project.fps) / 2) * part.clip.speed);
+    const limit =
+      part.role === 'plain'
+        ? part.clip.sourceOutUs - 1
+        : availableSource(part.clip, part.asset).hi - 1;
+    return Math.min(part.sourceUs + half, limit);
+  }
+
+  /** Coloca cada slot no estado correto para o tempo atual. */
   private renderVideo(playing: boolean): void {
     if (!this.project) return;
     const target = this.target();
-    const all = resolveLayers(this.project, this.snapshot.timeUs);
-    const layers = all.slice(-MAX_PREVIEW_LAYERS);
-    this.layerKey = layers.map((l) => l.clip.id).join('|');
-    const used = new Set(layers.map((l) => l.track.id));
+    const { shown, omitted } = this.visuals();
+    this.layerKey = visualKey(shown);
+    const used = new Set<Slot>();
+    const assignment = new Map<string, Map<string, Slot>>();
+    let lowerProblem: string | null = null;
+
+    shown.forEach((visual, index) => {
+      const surface = this.surfaces.get(visual.track.id);
+      if (!surface) return;
+      const map = this.assign(surface, visual.parts);
+      assignment.set(visual.track.id, map);
+      if (surface.root) surface.root.style.zIndex = String(index);
+      for (const part of visual.parts) {
+        const slot = map.get(part.clip.id);
+        if (!slot) continue;
+        used.add(slot);
+        const cached = this.imageUrlFor(part);
+        if (typeof cached !== 'string') {
+          this.hide(slot);
+          if (cached) lowerProblem = cached.error;
+          continue;
+        }
+        const { el } = slot;
+        if (slot.url !== cached) {
+          slot.url = cached;
+          slot.clipId = null;
+          slot.preloadClipId = null;
+          el.src = cached;
+        }
+        // Posicionado de antemão para esta transição: assume sem seek.
+        const adopted = slot.preloadClipId === part.clip.id && slot.clipId !== part.clip.id;
+        if (adopted) slot.clipId = part.clip.id;
+        slot.preloadClipId = null;
+        el.style.visibility = 'visible';
+        el.style.zIndex = String(index);
+        this.applyTransform(el, part.clip);
+        el.playbackRate = part.clip.speed;
+        const runs = playing && !part.frozen;
+        if (slot.clipId !== part.clip.id || !runs) {
+          if (!(adopted && runs)) {
+            const sourceUs = runs ? part.sourceUs : this.stillSourceUs(part);
+            this.setVideoTime(el, sourceUs - imageOffsetUs(part.clip));
+          }
+          slot.clipId = part.clip.id;
+        }
+        if (runs) void el.play().catch(() => undefined);
+        else el.pause();
+      }
+      this.applyLook(surface, visual, map);
+    });
+    this.assignment = assignment;
     for (const [trackId, surface] of this.surfaces) {
-      if (!used.has(trackId)) this.hide(surface);
+      for (const slot of surface.slots) if (slot && !used.has(slot)) this.hide(slot);
+      if (!assignment.has(trackId)) this.applyLook(surface, null);
     }
 
-    const fps = this.project.fps;
-    let lowerProblem: string | null = null;
-    layers.forEach((layer, index) => {
-      const surface = this.surfaces.get(layer.track.id);
-      if (!surface) return;
-      const cached = this.imageUrlFor(layer);
-      if (typeof cached !== 'string') {
-        this.hide(surface);
-        if (cached) lowerProblem = cached.error;
-        return;
-      }
-      const { el } = surface;
-      if (surface.url !== cached) {
-        surface.url = cached;
-        surface.clipId = null;
-        el.src = cached;
-      }
-      el.style.visibility = 'visible';
-      el.style.zIndex = String(index);
-      this.applyTransform(el, layer.clip);
-      // Parado: mira o meio do quadro do projeto (convertido para a mídia pela
-      // velocidade) para não exibir o quadro anterior; nunca além da saída.
-      const sourceUs = playing
-        ? layer.sourceUs
-        : Math.min(
-            layer.sourceUs + Math.floor((frameDurationUs(fps) / 2) * layer.clip.speed),
-            layer.clip.sourceOutUs - 1,
-          );
-      el.playbackRate = layer.clip.speed;
-      if (surface.clipId !== layer.clip.id || !playing) {
-        surface.clipId = layer.clip.id;
-        this.setVideoTime(el, sourceUs - imageOffsetUs(layer.clip));
-      }
-      if (playing) void el.play().catch(() => undefined);
-      else el.pause();
-    });
-
-    const top = layers[layers.length - 1];
-    this.setPrimary(top && this.surfaces.get(top.track.id)?.url ? top.track.id : null);
-    this.update({ omittedLayers: all.length - layers.length });
+    // Relógio: o clipe atual (o mesmo de `resolvePreview`) da camada superior.
+    const top = shown[shown.length - 1];
+    const clockClip = target.kind === 'clip' ? target.clip.id : undefined;
+    const clockSlot = top && clockClip ? assignment.get(top.track.id)?.get(clockClip) : undefined;
+    this.setPrimary(clockSlot?.url ? clockSlot : null);
+    this.update({ omittedLayers: omitted });
 
     if (target.kind !== 'clip') {
       if (target.kind === 'missing') {
@@ -601,24 +831,70 @@ export class PlaybackController {
     if (playing) this.scheduleFrameCallback();
   }
 
-  /** Camadas inferiores seguem o relógio como as vozes de áudio (D-080). */
-  private syncLowerLayers(now: number): void {
-    for (const layer of this.layers()) {
-      if (layer.track.id === this.primaryTrackId) continue;
-      const surface = this.surfaces.get(layer.track.id);
-      if (!surface?.url || surface.clipId !== layer.clip.id) continue;
-      const { el } = surface;
-      if (el.seeking || el.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) continue;
-      const expected = toSeconds(layer.sourceUs - imageOffsetUs(layer.clip));
-      const drift = el.currentTime - expected;
-      if (Math.abs(drift) > DRIFT.hardS && now - surface.lastHardSeekMs > DRIFT.hardCooldownMs) {
-        el.currentTime = expected;
-        el.playbackRate = layer.clip.speed;
-        surface.lastHardSeekMs = now;
-      } else {
-        el.playbackRate = nudgedRate(layer.clip.speed, drift);
+  /**
+   * Slots escravos seguem o relógio como as vozes de áudio (D-080); lado sem material fica
+   * parado no quadro disponível. A aparência das transições acompanha o progresso.
+   */
+  private syncSlaves(now: number): void {
+    for (const visual of this.visuals().shown) {
+      const surface = this.surfaces.get(visual.track.id);
+      const map = this.assignment.get(visual.track.id);
+      if (!surface || !map) continue;
+      this.applyLook(surface, visual, map);
+      for (const part of visual.parts) {
+        const slot = map.get(part.clip.id);
+        if (!slot?.url || slot.clipId !== part.clip.id || slot === this.primarySlot) continue;
+        const { el } = slot;
+        if (el.seeking || el.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) continue;
+        const expected = toSeconds(part.sourceUs - imageOffsetUs(part.clip));
+        if (part.frozen) {
+          if (!el.paused) el.pause();
+          if (Math.abs(el.currentTime - expected) > 0.05) el.currentTime = expected;
+          continue;
+        }
+        const drift = el.currentTime - expected;
+        if (Math.abs(drift) > DRIFT.hardS && now - slot.lastHardSeekMs > DRIFT.hardCooldownMs) {
+          el.currentTime = expected;
+          el.playbackRate = part.clip.speed;
+          slot.lastHardSeekMs = now;
+        } else {
+          el.playbackRate = nudgedRate(part.clip.speed, drift);
+        }
+        if (el.paused) void el.play().catch(() => undefined);
       }
-      if (el.paused) void el.play().catch(() => undefined);
+    }
+  }
+
+  /** R8: posiciona, escondido, o clipe que vai entrar numa transição próxima. */
+  private preloadUpcoming(): void {
+    const project = this.project;
+    if (!project) return;
+    const t = this.snapshot.timeUs;
+    for (const { transition, window, trackId } of effectiveTransitions(project)) {
+      if (transition.fromClipId === null || transition.toClipId === null) continue;
+      if (window.startUs <= t || window.startUs - t > TRANSITION_PRELOAD_US) continue;
+      const surface = this.surfaces.get(trackId);
+      if (!surface) continue;
+      const clip = project.clips.find((c) => c.id === transition.toClipId);
+      const side = sideAt(project, clip, window.startUs);
+      if (!side) continue;
+      const slots = surface.slots.filter((s): s is Slot => !!s);
+      if (slots.some((s) => s.clipId === side.clip.id || s.preloadClipId === side.clip.id))
+        continue;
+      const busy = new Set(this.assignment.get(trackId)?.values() ?? []);
+      const free = slots.find((s) => !busy.has(s));
+      const url = free && this.imageUrlFor(side);
+      if (!free || typeof url !== 'string') continue;
+      if (free.url !== url) {
+        free.url = url;
+        free.el.src = url;
+      }
+      free.clipId = null;
+      free.preloadClipId = side.clip.id;
+      free.el.pause();
+      free.el.style.visibility = 'hidden';
+      free.el.playbackRate = side.clip.speed;
+      this.setVideoTime(free.el, side.sourceUs - imageOffsetUs(side.clip));
     }
   }
 
@@ -698,12 +974,18 @@ export class PlaybackController {
     this.lastMeterMs = wallMs;
     const reading = this.engine.read();
     if (!reading) return;
+    // As duas vozes de uma faixa aparecem como um só medidor (o maior pico).
+    const tracks: Record<string, number> = {};
+    for (const [key, v] of Object.entries(reading.tracks)) {
+      const id = key.endsWith(AUX_VOICE) ? key.slice(0, -AUX_VOICE.length) : key;
+      tracks[id] = Math.max(tracks[id] ?? 0, v);
+    }
     const tracksHold: Record<string, number> = { ...this.meters.tracksHold };
-    for (const [id, v] of Object.entries(reading.tracks)) {
+    for (const [id, v] of Object.entries(tracks)) {
       tracksHold[id] = Math.max(tracksHold[id] ?? 0, v);
     }
     this.meters = {
-      tracks: reading.tracks,
+      tracks,
       tracksHold,
       pre: reading.pre,
       post: reading.post,
@@ -724,13 +1006,8 @@ export class PlaybackController {
     const target = this.target();
     const primary = this.primary;
 
-    // Camada entrou ou saiu da composição: atualiza só as superfícies envolvidas.
-    if (
-      !this.transitioning &&
-      this.layers()
-        .map((l) => l.clip.id)
-        .join('|') !== this.layerKey
-    ) {
+    // Camada ou lado de transição entrou/saiu: atualiza só os slots envolvidos.
+    if (!this.transitioning && visualKey(this.visuals().shown) !== this.layerKey) {
       this.renderVideo(true);
     } else if (target.kind === 'clip' && primary && !this.transitioning) {
       const video = primary.el;
@@ -757,7 +1034,8 @@ export class PlaybackController {
     }
     if (this.snapshot.playing) {
       this.syncAudio(true);
-      this.syncLowerLayers(wallMs);
+      this.syncSlaves(wallMs);
+      this.preloadUpcoming();
       this.readMeters(wallMs);
       this.scheduleTick();
     }
@@ -773,9 +1051,17 @@ export class PlaybackController {
       this.pause();
       return;
     }
-    // Só a camada que terminou é trocada: as demais seguem tocando, sem seek.
+    // Só a camada que terminou é trocada: as demais seguem tocando, sem seek. Se o clipe
+    // continua como lado de uma transição, o slot dele segue tocando as alças.
     const finished = this.primary;
-    if (finished) {
+    const stillShown =
+      finished &&
+      [...this.assignment.values()].some((map) =>
+        this.visuals().shown.some((v) =>
+          v.parts.some((p) => map.get(p.clip.id) === finished && p.clip.id === finished.clipId),
+        ),
+      );
+    if (finished && !stillShown) {
       finished.clipId = null;
       finished.el.pause();
     }

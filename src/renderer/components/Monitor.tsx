@@ -11,7 +11,11 @@ import { resolveLayers } from '../../domain/preview';
 import type { Project } from '../../domain/project';
 import { formatTimecode } from '../../domain/time';
 import type { CanvasSize, ClipTransform } from '../../domain/transform';
-import { MAX_PREVIEW_LAYERS, type PlaybackController } from '../playback/playback-controller';
+import {
+  AUX_VOICE,
+  MAX_PREVIEW_LAYERS,
+  type PlaybackController,
+} from '../playback/playback-controller';
 import { usePlayback } from '../playback/usePlayback';
 import type { CaptionStyle } from '../../domain/speech';
 import type { GuidePrefs } from '../workspace/workspace-prefs';
@@ -80,26 +84,61 @@ function AudioOutput({
  */
 function VideoSurface({
   trackId,
+  slot,
+  controller,
+  onMeasure,
+}: {
+  trackId: string;
+  slot: 0 | 1;
+  controller: PlaybackController;
+  onMeasure(trackId: string, slot: 0 | 1, e: SyntheticEvent<HTMLVideoElement>): void;
+}) {
+  const attach = useCallback(
+    (el: HTMLVideoElement | null) => controller.attachSurface(trackId, el, slot),
+    [controller, trackId, slot],
+  );
+  return (
+    <div className="track-side">
+      <video
+        ref={attach}
+        preload="auto"
+        muted
+        playsInline
+        onLoadedMetadata={(e) => onMeasure(trackId, slot, e)}
+        onResize={(e) => onMeasure(trackId, slot, e)}
+      />
+    </div>
+  );
+}
+
+/**
+ * Grupo isolado de uma faixa de vídeo (CARTA 008): dois lados (para transições) e a cor
+ * sólida dos mergulhos. Os lados se somam dentro do grupo; o grupo se compõe sobre as
+ * faixas de baixo. Estilos e empilhamento vêm só do controlador.
+ */
+function TrackLayer({
+  trackId,
   controller,
   onMeasure,
 }: {
   trackId: string;
   controller: PlaybackController;
-  onMeasure(trackId: string, e: SyntheticEvent<HTMLVideoElement>): void;
+  onMeasure(trackId: string, slot: 0 | 1, e: SyntheticEvent<HTMLVideoElement>): void;
 }) {
-  const attach = useCallback(
-    (el: HTMLVideoElement | null) => controller.attachSurface(trackId, el),
-    [controller, trackId],
-  );
+  const rootRef = useRef<HTMLDivElement>(null);
+  const dipRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = rootRef.current;
+    const dip = dipRef.current;
+    if (root && dip) controller.attachTrackLayer(trackId, { root, dip });
+    return () => controller.attachTrackLayer(trackId, null);
+  }, [controller, trackId]);
   return (
-    <video
-      ref={attach}
-      preload="auto"
-      muted
-      playsInline
-      onLoadedMetadata={(e) => onMeasure(trackId, e)}
-      onResize={(e) => onMeasure(trackId, e)}
-    />
+    <div className="track-layer" ref={rootRef}>
+      <VideoSurface trackId={trackId} slot={0} controller={controller} onMeasure={onMeasure} />
+      <VideoSurface trackId={trackId} slot={1} controller={controller} onMeasure={onMeasure} />
+      <div className="track-dip" ref={dipRef} aria-hidden="true" />
+    </div>
   );
 }
 
@@ -252,9 +291,9 @@ export function Monitor({
       : undefined;
   // O elemento decodificado já resolve SAR e rotação; o FFprobe é a alternativa até lá.
   const measure = useCallback(
-    (trackId: string, e: SyntheticEvent<HTMLVideoElement>) => {
+    (trackId: string, slot: 0 | 1, e: SyntheticEvent<HTMLVideoElement>) => {
       const { videoWidth, videoHeight } = e.currentTarget;
-      const assetId = controller.assetOnSurface(trackId);
+      const assetId = controller.assetOnSurface(trackId, slot);
       if (!assetId || videoWidth <= 0 || videoHeight <= 0) return;
       const aspect = videoWidth / videoHeight;
       setDecoded((d) => (d[assetId] === aspect ? d : { ...d, [assetId]: aspect }));
@@ -291,7 +330,7 @@ export function Monitor({
             {project.tracks
               .filter((track) => track.kind === 'video')
               .map((track) => (
-                <VideoSurface
+                <TrackLayer
                   key={track.id}
                   trackId={track.id}
                   controller={controller}
@@ -330,6 +369,17 @@ export function Monitor({
             controller={controller}
           />
         ))}
+        {/* Segunda voz das faixas de vídeo: o lado que entra numa transição (D-101). */}
+        {project.tracks
+          .filter((track) => track.kind === 'video')
+          .map((track) => (
+            <AudioOutput
+              key={`${track.id}${AUX_VOICE}`}
+              trackId={`${track.id}${AUX_VOICE}`}
+              name={`${track.name}-b`}
+              controller={controller}
+            />
+          ))}
         {overlay && (
           <div
             className={`screen-overlay ${status}`}

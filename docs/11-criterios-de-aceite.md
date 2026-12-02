@@ -261,3 +261,26 @@ Status honesto: IA real e MP4 verificados; o app não foi aberto pela IA.
 | 7 modelos exportam | OK |
 | Prévia igual ao MP4 | Pela mesma geometria; não vista no app |
 | Alças acompanham a imagem fora do formato | Implementado; não visto no app |
+
+## CARTA 008
+Status honesto: domínio, exportação (pixels e som medidos no MP4) e controlador da prévia (elementos simulados) verificados; o app não foi aberto pela IA.
+
+| ID | Critério | Estado |
+|---|---|---|
+| CA-008-01 | Aplicação | Lógica OK (domínio e alvo); arraste no app pendente |
+| CA-008-02 | Inelegibilidade explicada | OK — mensagens do domínio testadas |
+| CA-008-03 | Duração da sequência | OK — domínio e contagem de quadros do MP4 |
+| CA-008-04 | Material insuficiente | OK — congelamento medido no MP4; aviso no painel não visto no app |
+| CA-008-05 | Duração editável | Lógica OK (limites e campo); arraste das bordas não visto no app |
+| CA-008-06 | Reconciliação | OK — mover, aparar, dividir, remover, velocidade, FPS e desfazer |
+| CA-008-07 | Prévia em reprodução | Pré-carregamento sem seek provado com elementos simulados; fluidez pendente de app real |
+| CA-008-08 | Scrub | Estilos a 50% provados com elementos simulados; pixels do Chromium pendentes |
+| CA-008-09 | Camadas e transformações | OK no MP4; monitor pendente |
+| CA-008-10 | Áudio | OK — amplitudes ±0,02 e potência ±1 dB |
+| CA-008-11 | Exportação fiel | OK — 7 efeitos, ±14 por canal |
+| CA-008-12 | Bordas | OK no MP4, com som |
+| CA-008-13 | Persistência e migração | OK — 7→8 e ida e volta |
+| CA-008-14 | Projeto corrompido | OK — descartadas e contadas |
+| CA-008-15 | Segurança | OK — sem IPC novo; efeito de lista fechada; hash da mídia igual |
+| CA-008-16 | Qualidade técnica | Typecheck, lint, formatação, build, unitários e integração OK; E2E escrito e não executado |
+| CA-008-17 | Fluxo completo | Parcial: exportação e domínio OK; app pendente (P-061) |

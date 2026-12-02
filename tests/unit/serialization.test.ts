@@ -31,7 +31,7 @@ describe('serialização do projeto', () => {
   });
 
   it('grava schemaVersion', () => {
-    expect(JSON.parse(serializeProject(sampleProject())).schemaVersion).toBe(7);
+    expect(JSON.parse(serializeProject(sampleProject())).schemaVersion).toBe(8);
   });
 
   it('preserva campos desconhecidos em vez de descartá-los (D-016)', () => {

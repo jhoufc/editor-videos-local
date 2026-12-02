@@ -7,7 +7,10 @@ export const SHORTCUTS: [string, string][] = [
   ['Shift + ← / →', 'Um segundo para trás / frente'],
   ['Home / End', 'Início / fim da sequência'],
   ['Ctrl + B (ou S)', 'Dividir o clipe selecionado no playhead'],
-  ['Delete', 'Remover o clipe ou a legenda selecionada, ou fechar a lacuna selecionada'],
+  [
+    'Delete',
+    'Remover o clipe, a legenda ou a transição selecionada, ou fechar a lacuna selecionada',
+  ],
   ['Ctrl + Z', 'Desfazer'],
   ['Ctrl + Y / Ctrl + Shift + Z', 'Refazer'],
   ['Ctrl + S', 'Salvar'],

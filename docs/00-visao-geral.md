@@ -14,4 +14,4 @@ Escopo reduzido com fluxo de edição completo e persistência local; não depen
 - Reabrir projeto mantendo sequência, velocidades e cortes.
 - Exportar composição de teste em MP4 de 1920x1080, com áudio sincronizado.
 ## Limites
-Sem filtros, legendas, motion graphics, transições sofisticadas, cloud ou colaboração.
+Sem filtros, motion graphics, transições sofisticadas (zoom, 3D, shaders), cloud ou colaboração. Transições simples foram incluídas na CARTA 008 (docs/22).

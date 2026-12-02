@@ -1,6 +1,10 @@
 import path from 'node:path';
 import type { Project } from '../domain/project';
-import { parseProject, projectFromUnknown, serializeProject } from '../domain/serialization';
+import {
+  parseProjectDetailed,
+  projectFromUnknown,
+  serializeProject,
+} from '../domain/serialization';
 import {
   IPC_CHANNELS,
   MEDIA_EXTENSIONS,
@@ -214,11 +218,13 @@ export function createHandlers(deps: HandlerDeps): HandlerMap {
     if ((await deps.fileSize(chosen)) > MAX_PROJECT_BYTES) {
       return fail('PROJECT_TOO_LARGE', 'Arquivo de projeto grande demais.');
     }
-    const parsed = parseProject(await deps.readTextFile(chosen));
-    if (!parsed.ok) {
-      log('warn', 'project_open_failed', { code: parsed.error.code });
-      return parsed;
+    const detailed = parseProjectDetailed(await deps.readTextFile(chosen));
+    if (!detailed.ok) {
+      log('warn', 'project_open_failed', { code: detailed.error.code });
+      return detailed;
     }
+    const { droppedTransitions } = detailed.value;
+    const parsed = { value: detailed.value.project };
     const missingAssetIds: string[] = [];
     const assets = await Promise.all(
       parsed.value.assets.map(async (asset) => {
@@ -237,8 +243,12 @@ export function createHandlers(deps: HandlerDeps): HandlerMap {
     const project: Project = { ...parsed.value, assets };
     projectFiles.set(project.id, chosen);
     await deps.recents?.touch(chosen, project.name);
-    log('info', 'project_opened', { assets: assets.length, missing: missingAssetIds.length });
-    return ok({ project, fileName: path.basename(chosen), missingAssetIds });
+    log('info', 'project_opened', {
+      assets: assets.length,
+      missing: missingAssetIds.length,
+      droppedTransitions,
+    });
+    return ok({ project, fileName: path.basename(chosen), missingAssetIds, droppedTransitions });
   };
 
   const openProject = async (...args: unknown[]): Promise<Result<OpenProjectResult | null>> => {

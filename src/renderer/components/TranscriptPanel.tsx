@@ -16,6 +16,8 @@ import {
 } from '../../shared/transcription';
 import type { PlaybackController } from '../playback/playback-controller';
 import { usePlayback } from '../playback/usePlayback';
+import { fileNameOf } from '../../shared/paths';
+import { EmptyState, Note, PanelHeader, Row, Section } from './panel-kit';
 
 export interface TranscriptHandlers {
   onStart(language: string): void;
@@ -151,9 +153,9 @@ export function TranscriptPanel({
 
   if (!clip || !asset) {
     return (
-      <p className="props-empty" data-testid="transcript-empty">
-        Selecione um clipe com fala na timeline para transcrever.
-      </p>
+      <EmptyState title="Selecione um clipe com fala" testId="transcript-empty">
+        A transcrição é feita no seu computador, a partir do áudio do clipe selecionado na timeline.
+      </EmptyState>
     );
   }
   const transcript = transcriptForClip(project, clip);
@@ -161,18 +163,12 @@ export function TranscriptPanel({
   const ready = env?.modelInstalled && env.engineAvailable && asset.audio;
   return (
     <div className="props-body" data-testid="transcript-panel">
-      <section className="props-section">
-        <h3>Transcrição</h3>
-        <dl className="props-facts">
-          <dt>Trecho</dt>
-          <dd>{formatUs(clip.sourceOutUs - clip.sourceInUs)}</dd>
-          <dt>Na timeline</dt>
-          <dd>{formatUs(clipTimelineDurationUs(clip))}</dd>
-          <dt>Fonte</dt>
-          <dd>Áudio deste clipe</dd>
-        </dl>
-        <label className="field">
-          <span className="field-label">Idioma</span>
+      <PanelHeader kind="transcript" title={fileNameOf(asset.path)}>
+        Trecho de {formatUs(clip.sourceOutUs - clip.sourceInUs)} ·{' '}
+        {formatUs(clipTimelineDurationUs(clip))} na timeline
+      </PanelHeader>
+      <Section title="Transcrever" extra={transcript ? 'Feita' : undefined}>
+        <Row label="Idioma">
           <select
             value={language}
             disabled={running}
@@ -185,11 +181,11 @@ export function TranscriptPanel({
               </option>
             ))}
           </select>
-        </label>
+        </Row>
         {running ? (
-          <div data-testid="transcript-progress">
+          <div className="progress-block" data-testid="transcript-progress">
             <progress />
-            <p className="hint small">{status.message}</p>
+            <p className="props-note info">{status.message}</p>
             <button onClick={handlers.onCancel} data-testid="transcript-cancel">
               Cancelar
             </button>
@@ -205,29 +201,30 @@ export function TranscriptPanel({
           </button>
         )}
         {env && !env.modelInstalled && (
-          <p className="field-error" role="alert" data-testid="transcript-no-model">
+          <Note tone="error" role="alert" testId="transcript-no-model">
             Modelo de fala ausente. Rode <code>npm run setup:model</code>.
-          </p>
+          </Note>
         )}
         {env && !env.engineAvailable && (
-          <p className="field-error" role="alert">
+          <Note tone="error" role="alert">
             O FFmpeg instalado não tem o filtro whisper (use a compilação full).
-          </p>
+          </Note>
         )}
-        {!asset.audio && <p className="props-note">Este clipe não tem áudio.</p>}
+        {!asset.audio && <Note tone="warning">Este clipe não tem áudio.</Note>}
         {status.state === 'failed' && status.clipId === clip.id && (
-          <p className="field-error" role="alert" data-testid="transcript-failed">
+          <Note tone="error" role="alert" testId="transcript-failed">
             {status.message}
-          </p>
+          </Note>
         )}
-        <p className="props-note">
+        <Note>
           Processado neste computador. O texto é uma sugestão da IA: revise antes de publicar.
-        </p>
-      </section>
+        </Note>
+      </Section>
       {transcript && (
-        <section className="props-section">
+        <Section title="Trechos" extra={String(transcript.segments.length)}>
           <div className="props-actions">
             <button
+              className="primary"
               onClick={() => handlers.onGenerateCaptions(transcript.id)}
               disabled={transcript.segments.length === 0}
               data-testid="captions-generate"
@@ -242,7 +239,7 @@ export function TranscriptPanel({
             </button>
           </div>
           {transcript.segments.length === 0 && (
-            <p className="props-note">Nenhuma fala foi encontrada neste trecho.</p>
+            <Note>Nenhuma fala foi encontrada neste trecho.</Note>
           )}
           <SegmentList
             project={project}
@@ -250,7 +247,7 @@ export function TranscriptPanel({
             controller={controller}
             handlers={handlers}
           />
-        </section>
+        </Section>
       )}
     </div>
   );

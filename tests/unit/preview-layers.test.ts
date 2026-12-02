@@ -166,7 +166,7 @@ describe('contrato de camadas (T2, T3)', () => {
     const p = unwrap(parseProject(JSON.stringify(raw)));
     expect(p.clips.map((c) => c.transform)).toEqual([DEFAULT_TRANSFORM, DEFAULT_TRANSFORM]);
     expect(resolveLayers(p, S)).toHaveLength(2);
-    expect(p.schemaVersion).toBe(7);
+    expect(p.schemaVersion).toBe(8);
   });
 });
 

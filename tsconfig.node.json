@@ -4,7 +4,11 @@
     "lib": ["ES2022"],
     "types": ["node"]
   },
-  "exclude": ["tests/e2e", "tests/unit/preview-layers.test.ts"],
+  "exclude": [
+    "tests/e2e",
+    "tests/unit/preview-layers.test.ts",
+    "tests/unit/preview-transitions.test.ts"
+  ],
   "include": [
     "src/main",
     "src/preload",

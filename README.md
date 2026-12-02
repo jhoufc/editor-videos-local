@@ -3,7 +3,7 @@
 Editor de vídeo desktop offline e não destrutivo para Windows (hipótese), com timeline multifaixa, cortes, velocidade e exportação no formato do projeto.
 
 - Público: pessoas que desejam editar vídeos comuns sem ferramentas avançadas.
-- Status: CARTA 007 implementada (transcrição local e legendas; remoção de fundo experimental): importar, editar em várias faixas (cortes, aparos, velocidade, volume/mute), gerenciar faixas (ocultar, bloquear, altura, recolher), escolher o formato (16:9, 9:16, 1:1, 4:3 ou personalizado), compor vídeos em camadas, usar guias e tela cheia, fechar lacunas, ajustar escala e posição do clipe, pré-visualizar e **exportar MP4 H.264/AAC no formato do projeto** com progresso, cancelamento e verificação. Distribuição: código-fonte neste repositório, sem instalador obrigatório; o FFmpeg é instalado por você.
+- Status: CARTA 008 implementada (transições entre clipes; transcrição local e legendas; remoção de fundo experimental): importar, editar em várias faixas (cortes, aparos, velocidade, volume/mute), gerenciar faixas (ocultar, bloquear, altura, recolher), escolher o formato (16:9, 9:16, 1:1, 4:3 ou personalizado), compor vídeos em camadas, usar guias e tela cheia, fechar lacunas, ajustar escala e posição do clipe, pré-visualizar e **exportar MP4 H.264/AAC no formato do projeto** com progresso, cancelamento e verificação. Distribuição: código-fonte neste repositório, sem instalador obrigatório; o FFmpeg é instalado por você.
 - Stack: Electron + React + TypeScript (Vite/esbuild), FFprobe local, projetos JSON `.clarocut`.
 - Documentos: `docs/00` a `docs/17`, fontes de verdade do projeto (`docs/16` ainda não existe). Comece por `CLAUDE.md`.
 
@@ -29,6 +29,10 @@ Transcreve a fala de um clipe no seu computador, exporta JSON e gera legendas ed
 - Precisa do FFmpeg _full_ (`winget install Gyan.FFmpeg`), que traz o filtro `whisper`.
 - Referência medida: Ryzen 5 5600G, só CPU, cerca de 4× o tempo real e 836 MB de RAM.
 - O texto é uma sugestão da IA: revise antes de publicar. Veja `docs/21-transcricao-e-legendas-automaticas.md`.
+
+## Transições
+
+Aba **Transições** no painel lateral: Dissolver, Escurecer, Clarear, Cortina ←/→, Deslizar ←/→ entre clipes encostados da mesma faixa de vídeo, e Surgir/Sumir nas bordas de um clipe. Arraste o efeito até a junção na timeline, ou selecione um clipe e clique. Ajuste a duração pelas bordas da marca ou pelo campo. A duração do vídeo não muda; se a mídia não tiver material além do corte, o quadro da borda fica parado (o painel avisa). O som acompanha, com volume constante. Veja `docs/22-transicoes.md`.
 
 ## Textos e títulos
 

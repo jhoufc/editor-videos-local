@@ -107,6 +107,8 @@ export interface OpenProjectResult {
   fileName: string;
   /** IDs de mídias cujos arquivos não foram encontrados no disco. */
   missingAssetIds: string[];
+  /** Transições malformadas ou que não cabiam mais, descartadas ao abrir (CARTA 008). */
+  droppedTransitions: number;
 }
 
 export interface SaveProjectRequest {

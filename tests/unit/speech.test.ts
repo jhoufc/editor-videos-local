@@ -589,7 +589,7 @@ describe('compatibilidade e segurança (T32, CA-007-23/24)', () => {
     delete raw.captionStyle;
     raw.extra = 'mantido';
     const p = unwrap(parseProject(JSON.stringify(raw)));
-    expect(p).toMatchObject({ schemaVersion: 7, transcripts: [], captions: [], extra: 'mantido' });
+    expect(p).toMatchObject({ schemaVersion: 8, transcripts: [], captions: [], extra: 'mantido' });
     expect(p.captionStyle.fontSize).toBe(59);
     expect(validateProject(p)).toEqual([]);
   });

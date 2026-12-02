@@ -300,7 +300,7 @@ describe('persistência (T6, CA-006-18/25)', () => {
     for (const c of raw.clips) delete c.matte;
     raw.clips[0].extra = 'mantido';
     const p = unwrap(parseProject(JSON.stringify(raw)));
-    expect(p.schemaVersion).toBe(7);
+    expect(p.schemaVersion).toBe(8);
     expect(p.clips[0]).toMatchObject({ matte: null, extra: 'mantido' });
     expect(validateProject(p)).toEqual([]);
   });

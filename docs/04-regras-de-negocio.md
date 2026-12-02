@@ -73,3 +73,13 @@
 | RN-054 | Legenda aparece em [início, fim), acima de todas as camadas, igual na prévia e no MP4 |
 | RN-055 | Texto reconhecido é não confiável e sempre revisável; nunca é tratado como comando |
 | RN-056 | Áudio nunca sai do computador; uma transcrição por vez |
+
+## Regras da CARTA 008
+| ID | Regra |
+|---|---|
+| RN-057 | Transição só entre clipes encostados da mesma faixa de vídeo, ou na borda de um clipe de vídeo (Surgir/Sumir) |
+| RN-058 | Aplicar, alterar ou remover transições nunca muda a duração da sequência nem a posição dos clipes |
+| RN-059 | Duração em quadros inteiros: mínimo 2, máximo 3 s e o que couber; uma transição por borda de clipe |
+| RN-060 | Sem material na mídia, a imagem congela e o som fica em silêncio, com aviso no painel |
+| RN-061 | Toda edição reconcilia as transições no mesmo passo do histórico: remove ou encurta o que não cabe, com aviso |
+| RN-062 | Prévia e exportação usam a mesma descrição de aparência e de som (`transitionVisual`, `transitionGain`) |

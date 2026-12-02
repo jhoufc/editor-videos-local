@@ -17,6 +17,7 @@ import {
   type ClipTransform,
 } from '../../domain/transform';
 import { fileNameOf } from '../../shared/paths';
+import { EmptyState, Facts, Note, PanelHeader, Section, Toggle } from './panel-kit';
 
 interface NumberFieldProps {
   label: string;
@@ -118,26 +119,31 @@ function TransformSection({ clip, handlers }: { clip: Clip; handlers: Properties
   };
 
   return (
-    <section className="props-section" aria-label="Transformação">
-      <h3>Transformação</h3>
-      <input
-        type="range"
-        min={Math.round(MIN_SCALE * 100)}
-        max={Math.round(MAX_SCALE * 100)}
-        step={1}
-        value={shownPercent}
-        aria-label="Escala"
-        aria-valuetext={`${shownPercent}%`}
-        data-testid="scale-slider"
-        onChange={(e) => {
-          const value = Number(e.currentTarget.value);
-          setSlider(value);
-          handlers.onTransformPreview({ ...transform, scale: value / 100 });
-        }}
-        onPointerUp={finishSlider}
-        onKeyUp={finishSlider}
-        onBlur={finishSlider}
-      />
+    <Section
+      title="Enquadramento"
+      label="Transformação"
+      extra={isDefaultTransform(transform) ? 'Padrão' : `${shownPercent}%`}
+    >
+      <div className="slider-row">
+        <input
+          type="range"
+          min={Math.round(MIN_SCALE * 100)}
+          max={Math.round(MAX_SCALE * 100)}
+          step={1}
+          value={shownPercent}
+          aria-label="Escala"
+          aria-valuetext={`${shownPercent}%`}
+          data-testid="scale-slider"
+          onChange={(e) => {
+            const value = Number(e.currentTarget.value);
+            setSlider(value);
+            handlers.onTransformPreview({ ...transform, scale: value / 100 });
+          }}
+          onPointerUp={finishSlider}
+          onKeyUp={finishSlider}
+          onBlur={finishSlider}
+        />
+      </div>
       <div className="field-grid">
         <NumberField
           label="Escala"
@@ -148,7 +154,7 @@ function TransformSection({ clip, handlers }: { clip: Clip; handlers: Properties
           onCommit={(v) => handlers.onTransform({ scale: Math.round(v * 100) / 10_000 })}
         />
         <NumberField
-          label="Posição X"
+          label="X"
           suffix="px"
           step={1}
           value={transform.x}
@@ -156,7 +162,7 @@ function TransformSection({ clip, handlers }: { clip: Clip; handlers: Properties
           onCommit={(x) => handlers.onTransform({ x })}
         />
         <NumberField
-          label="Posição Y"
+          label="Y"
           suffix="px"
           step={1}
           value={transform.y}
@@ -180,11 +186,11 @@ function TransformSection({ clip, handlers }: { clip: Clip; handlers: Properties
           Restaurar
         </button>
       </div>
-      <p className="props-note">
-        Com o vídeo pausado e o playhead sobre o clipe, use as alças no monitor. Ao mover, o centro
-        encaixa no meio do quadro; segure Alt para mover livremente.
-      </p>
-    </section>
+      <Note>
+        Pause e use as alças no monitor. O centro encaixa no meio do quadro; segure Alt para mover
+        livremente.
+      </Note>
+    </Section>
   );
 }
 
@@ -193,35 +199,34 @@ function MatteSection({ clip, handlers }: { clip: Clip; handlers: PropertiesHand
   const { matte } = clip;
   const stale = matteIsStale(clip);
   return (
-    <section className="props-section" aria-label="Remover fundo">
-      <h3>Remover fundo (IA)</h3>
+    <Section
+      title="Remover fundo (IA)"
+      label="Remover fundo"
+      extra={matte ? (matte.enabled ? 'Ligado' : 'Desligado') : undefined}
+    >
       {matte && (
-        <label className="props-check">
-          <input
-            type="checkbox"
-            checked={matte.enabled}
-            data-testid="matte-toggle"
-            onChange={(e) => handlers.onToggleMatte(e.currentTarget.checked)}
-          />
-          Fundo removido
-        </label>
+        <Toggle
+          label="Fundo removido"
+          checked={matte.enabled}
+          testId="matte-toggle"
+          onChange={handlers.onToggleMatte}
+        />
       )}
       {stale && (
-        <p className="props-note" role="alert" data-testid="matte-stale">
+        <Note tone="warning" role="alert" testId="matte-stale">
           O trecho do clipe mudou. Reprocesse para usar o efeito de novo.
-        </p>
+        </Note>
       )}
       <button onClick={handlers.onOpenMatte} data-testid="matte-open">
         {matte ? 'Reprocessar…' : 'Remover fundo…'}
       </button>
-    </section>
+    </Section>
   );
 }
 
 function SpeedSection({ clip, onSpeed }: { clip: Clip; onSpeed(speed: number): void }) {
   return (
-    <section className="props-section" aria-label="Velocidade">
-      <h3>Velocidade</h3>
+    <Section title="Velocidade" extra={`${display(clip.speed)}x`}>
       <div className="props-row">
         <select
           value={String(clip.speed)}
@@ -247,16 +252,7 @@ function SpeedSection({ clip, onSpeed }: { clip: Clip; onSpeed(speed: number): v
           1x
         </button>
       </div>
-    </section>
-  );
-}
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <>
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </>
+    </Section>
   );
 }
 
@@ -279,31 +275,26 @@ function GapProperties({
   const track = project.tracks.find((t) => t.id === gap.trackId);
   return (
     <div className="props-body" data-testid="gap-properties">
-      <section className="props-section">
-        <h3>{gap.kind === 'leading' ? 'Lacuna no início da faixa' : 'Lacuna entre clipes'}</h3>
-        <dl className="props-facts">
-          <Row label="Faixa" value={track?.name ?? ''} />
-          <Row label="Início" value={formatTimecode(gap.startUs, project.fps)} />
-          <Row label="Fim" value={formatTimecode(gap.endUs, project.fps)} />
-          <Row label="Duração" value={formatUs(gap.durationUs)} />
-          <Row label="Antes" value={nameOf(gap.previousClipId)} />
-          <Row label="Depois" value={nameOf(gap.nextClipId)} />
-        </dl>
-      </section>
-      <section className="props-section">
+      <PanelHeader
+        kind="gap"
+        title={gap.kind === 'leading' ? 'Espaço no início da faixa' : 'Espaço entre clipes'}
+      >
+        {formatUs(gap.durationUs)} · {track?.name ?? ''}
+      </PanelHeader>
+      <Section title="Fechar lacuna">
         <button
           className="primary"
           onClick={() => onCloseGap('track')}
           disabled={track?.locked}
           data-testid="gap-close"
         >
-          Fechar lacuna nesta faixa
+          Fechar nesta faixa
         </button>
-        <p className="props-note">
+        <Note>
           {track?.locked
             ? 'Indisponível: esta faixa está bloqueada.'
             : 'Só os clipes seguintes desta faixa se movem. As outras faixas não mudam.'}
-        </p>
+        </Note>
         <button
           onClick={() => onCloseGap('all')}
           disabled={!impact.allowed}
@@ -311,14 +302,24 @@ function GapProperties({
         >
           Fechar em todas as faixas
         </button>
-        <p className="props-note">
+        <Note>
           {impact.allowed
             ? `Move ${impact.clipsMoved} clipe(s) em ${impact.tracksMoved} faixa(s), mantendo o sincronismo.`
             : impact.blockingTrackIds.length > 0
               ? 'Indisponível: há clipes de outras faixas neste intervalo, e nada é cortado.'
               : 'Indisponível: isso moveria faixas bloqueadas.'}
-        </p>
-      </section>
+        </Note>
+      </Section>
+      <Section title="Detalhes" defaultOpen={false}>
+        <Facts
+          rows={[
+            ['Início', formatTimecode(gap.startUs, project.fps)],
+            ['Fim', formatTimecode(gap.endUs, project.fps)],
+            ['Antes', nameOf(gap.previousClipId)],
+            ['Depois', nameOf(gap.nextClipId)],
+          ]}
+        />
+      </Section>
     </div>
   );
 }
@@ -345,8 +346,7 @@ export function PropertiesPanel({
   handlers,
 }: PropertiesPanelProps) {
   return (
-    <aside className="properties" aria-label="Propriedades" data-testid="properties">
-      <h2>Propriedades</h2>
+    <div className="props-panel" data-testid="properties">
       {gap && gapImpact ? (
         <GapProperties
           project={project}
@@ -356,35 +356,39 @@ export function PropertiesPanel({
         />
       ) : clip ? (
         <div className="props-body" key={clip.id}>
-          <section className="props-section">
-            <h3 className="props-title" title={asset ? fileNameOf(asset.path) : undefined}>
-              {asset ? fileNameOf(asset.path) : 'Clipe'}
-            </h3>
-            <dl className="props-facts" data-testid="clip-info">
-              <Row label="Início" value={formatTimecode(clip.timelineStartUs, project.fps)} />
-              <Row label="Duração" value={formatUs(clipTimelineDurationUs(clip))} />
-              <Row
-                label="Origem"
-                value={`${formatUs(clip.sourceInUs)}–${formatUs(clip.sourceOutUs)}`}
-              />
-            </dl>
-          </section>
+          <PanelHeader
+            kind={asset?.kind === 'audio' ? 'audio' : 'clip'}
+            title={asset ? fileNameOf(asset.path) : 'Clipe'}
+          >
+            {formatUs(clipTimelineDurationUs(clip))} na timeline
+          </PanelHeader>
           {locked && (
-            <p className="props-note" data-testid="clip-locked-note">
+            <Note tone="warning" testId="clip-locked-note">
               A faixa deste clipe está bloqueada. Desbloqueie-a para alterar.
-            </p>
+            </Note>
           )}
           <fieldset className="props-fieldset" disabled={locked}>
             {asset?.kind === 'video' && <TransformSection clip={clip} handlers={handlers} />}
-            {asset?.kind === 'video' && <MatteSection clip={clip} handlers={handlers} />}
             <SpeedSection clip={clip} onSpeed={handlers.onSpeed} />
+            {asset?.kind === 'video' && <MatteSection clip={clip} handlers={handlers} />}
           </fieldset>
+          <Section title="Detalhes" defaultOpen={false}>
+            <Facts
+              testId="clip-info"
+              rows={[
+                ['Início', formatTimecode(clip.timelineStartUs, project.fps)],
+                ['Duração', formatUs(clipTimelineDurationUs(clip))],
+                ['Origem', `${formatUs(clip.sourceInUs)}–${formatUs(clip.sourceOutUs)}`],
+              ]}
+            />
+          </Section>
         </div>
       ) : (
-        <p className="props-empty" data-testid="clip-info">
-          Nenhum clipe selecionado. Clique em um clipe, ou em uma lacuna entre clipes, na timeline.
-        </p>
+        <EmptyState title="Nada selecionado" testId="clip-info">
+          Clique em um clipe, numa lacuna ou numa transição da timeline para ver e ajustar as
+          propriedades aqui.
+        </EmptyState>
       )}
-    </aside>
+    </div>
   );
 }

@@ -13,6 +13,12 @@ import {
 import { ClipView, type ClipHandlers } from './ClipView';
 import { TrackHeader, type TrackAudioHandlers, type TrackHandlers } from './TrackHeader';
 import { thumbStrideFor, type DropGhost, type VisibleWindow } from './types';
+import type { Junction, PlacedTransition } from '../../domain/transitions';
+import {
+  TRANSITION_DRAG_TYPE,
+  TransitionMarks,
+  type TransitionMarkHandlers,
+} from './TransitionMarks';
 
 interface TrackRowProps {
   track: Track;
@@ -48,6 +54,14 @@ interface TrackRowProps {
   onLaneDown(trackId: string, clientX: number): void;
   onLaneHover(trackId: string, clientX: number | null): void;
   onCloseGap(): void;
+  /** Transições desta faixa (só vídeo), junções livres e seleção (CARTA 008). */
+  transitions: readonly PlacedTransition[];
+  junctions: readonly Junction[];
+  selectedTransitionId: string | null;
+  transitionDragging: boolean;
+  transitionHandlers: TransitionMarkHandlers;
+  /** Efeito solto sobre a faixa: o App escolhe a junção ou borda pelo ponto. */
+  onTransitionDrop(trackId: string, clientX: number, kind: string): void;
 }
 
 const RESIZE_KEY_STEP_PX = 8;
@@ -177,6 +191,18 @@ export const TrackRow = memo(function TrackRow(props: TrackRowProps) {
         }}
         onPointerMove={(e) => props.onLaneHover(track.id, e.clientX)}
         onPointerLeave={() => props.onLaneHover(track.id, null)}
+        onDragOver={(e) => {
+          if (track.kind !== 'video' || !e.dataTransfer.types.includes(TRANSITION_DRAG_TYPE))
+            return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        }}
+        onDrop={(e) => {
+          const kind = e.dataTransfer.getData(TRANSITION_DRAG_TYPE);
+          if (track.kind !== 'video' || !kind) return;
+          e.preventDefault();
+          props.onTransitionDrop(track.id, e.clientX, kind);
+        }}
       >
         {gapHover && (
           <div className="gap-hover" data-testid="gap-hover" style={gapBox(gapHover, scale)}>
@@ -229,6 +255,17 @@ export const TrackRow = memo(function TrackRow(props: TrackRowProps) {
             />
           );
         })}
+        {track.kind === 'video' && (
+          <TransitionMarks
+            placed={props.transitions}
+            junctions={props.junctions}
+            scale={scale}
+            selectedId={props.selectedTransitionId}
+            locked={track.locked}
+            showJunctions={props.transitionDragging}
+            handlers={props.transitionHandlers}
+          />
+        )}
         {ghost && (
           <div
             className={`drop-ghost ${ghost.valid ? 'valid' : 'invalid'}`}

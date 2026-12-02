@@ -41,3 +41,6 @@ Incluída a remoção automática de fundo de pessoas, local, em trechos de até
 
 ## Acréscimos da CARTA 007
 Incluídas transcrição local de fala por clipe, exportação JSON e legendas editáveis embutidas no MP4. Fora do escopo: tradução, dublagem, clonagem de voz, locutores, karaokê, efeitos 3D, emoções, transcrição remota, publicação automática, SRT e VTT.
+
+## Acréscimos da CARTA 008
+Incluídas transições simples entre clipes encostados da mesma faixa de vídeo (Dissolver, Escurecer, Clarear, Cortina ←/→, Deslizar ←/→) e nas bordas dos clipes (Surgir, Sumir), com o som acompanhando, a pedido do usuário (D-100 a D-105). Fora do escopo: zoom, giro, 3D, desfoque, brilho, shaders, transições em faixas de áudio, legendas ou títulos, curvas de aceleração, alinhamento da transição, presets importados e keyframes.

@@ -18,8 +18,11 @@
 import {
   EXPORT_LIMITER,
   EXPORT_SAMPLE_RATE,
+  isTransitionLayer,
   type ClipFragment,
   type RenderPlan,
+  type TransitionLayer,
+  type WindowSource,
 } from '../../domain/render-plan';
 import { US_PER_SECOND } from '../../domain/time';
 import { filterValue } from '../asr/whisper-ffmpeg';
@@ -94,6 +97,109 @@ export function buildRenderCommand(
     return inputIndex++;
   };
 
+  /**
+   * Transição (docs/22): cada lado é posto num canvas transparente do projeto, lido para a
+   * JANELA inteira (n quadros), e os lados se somam com alfa pré-multiplicado — a mesma
+   * conta da prévia (`transitionVisual`). O resultado é recortado à fatia e composto sobre
+   * as camadas de baixo. Base de tempo de meio quadro: o meio da janela é exato mesmo com
+   * n ímpar (mergulhos).
+   */
+  const transitionChains = (
+    layer: TransitionLayer,
+    id: string,
+    out: string,
+    open: (s: WindowSource) => string,
+    sliceFrames: number,
+  ): string[] => {
+    const n = layer.windowFrames;
+    const list: string[] = [];
+    const halfTb = `settb=expr=${output.fps.den}/${2 * output.fps.num}`;
+    const frameSec = (frames: number) => ((frames * output.fps.den) / output.fps.num).toFixed(6);
+    const canvasOf = (label: string, fill = 'black@0') =>
+      list.push(
+        `color=c=${fill}:s=${W}x${H}:r=${fps},format=yuva420p,trim=end_frame=${n},` +
+          `setpts=PTS-STARTPTS[${label}]`,
+      );
+    /** Lado posicionado (enquadramento + deslocamento horizontal por quadro, se houver). */
+    const sideOn = (canvas: string, s: WindowSource, label: string, shift: string) => {
+      const src = `src${id}_${label}`;
+      list.push(
+        `${open(s)}${fitScale(W, H, s.transform.scale)},setsar=1,fps=${fps},format=yuva420p,` +
+          `tpad=start=${s.freezeStartFrames}:start_mode=clone:stop=-1:stop_mode=clone,` +
+          `trim=end_frame=${n},setpts=PTS-STARTPTS[${src}]`,
+      );
+      const x = `(W-w)/2${signed(s.transform.x)}${shift}`;
+      const y = `(H-h)/2${signed(s.transform.y)}`;
+      list.push(
+        `[${canvas}][${src}]overlay=x=${x}:y=${y}:format=auto:eval=${shift ? 'frame' : 'init'},` +
+          `format=yuva420p[${label}${id}]`,
+      );
+      return `${label}${id}`;
+    };
+    const { effect, from, to } = layer;
+    const sidesOn = (shiftFrom = '', shiftTo = '') => {
+      canvasOf(`cf${id}`);
+      canvasOf(`ct${id}`);
+      return {
+        a: from ? sideOn(`cf${id}`, from, 'a', shiftFrom) : `cf${id}`,
+        b: to ? sideOn(`ct${id}`, to, 'b', shiftTo) : `ct${id}`,
+      };
+    };
+    let result: string;
+    const pm = (label: string) => {
+      list.push(`[${label}]premultiply=inplace=1,${halfTb}[p${label}]`);
+      return `p${label}`;
+    };
+    if (effect === 'fade-in' || effect === 'fade-out') {
+      const side = effect === 'fade-in' ? to : from;
+      canvasOf(`cf${id}`);
+      const placed = side ? sideOn(`cf${id}`, side, 'a', '') : `cf${id}`;
+      result = `e${id}`;
+      list.push(
+        `[${placed}]fade=t=${effect === 'fade-in' ? 'in' : 'out'}:start_frame=0:` +
+          `nb_frames=${n}:alpha=1[${result}]`,
+      );
+    } else if (effect === 'slide-left' || effect === 'slide-right') {
+      // Lados disjuntos: sobrepor equivale a somar. Progresso pelo TEMPO do quadro
+      // (t × fps = índice na janela): o `n` do overlay começa em 1 (medido no FFmpeg 8.1).
+      const dir = effect === 'slide-left' ? -1 : 1;
+      const p = `(t*${output.fps.num}/${output.fps.den}/${n})`;
+      const shiftFrom = `${dir < 0 ? '-' : '+'}${W}*${p}`;
+      const shiftTo = `${dir < 0 ? '+' : '-'}${W}*(1-${p})`;
+      canvasOf(`cs${id}`);
+      let base = `cs${id}`;
+      if (from) base = sideOn(base, from, 'a', shiftFrom);
+      if (to) base = sideOn(base, to, 'b', shiftTo);
+      result = base;
+    } else if (effect === 'dip-black' || effect === 'dip-white') {
+      const { a, b } = sidesOn();
+      canvasOf(`cc${id}`, effect === 'dip-black' ? 'black' : 'white');
+      const half = n / 2;
+      list.push(
+        `[${pm(a)}][${pm(`cc${id}`)}]xfade=transition=fade:duration=${frameSec(half)}:offset=0[x${id}]`,
+        // O 2º estágio consome o próximo clipe a partir do meio da janela.
+        `[${b}]trim=start_frame=${Math.ceil(half)},setpts=PTS-STARTPTS[bt${id}]`,
+        `[x${id}][${pm(`bt${id}`)}]xfade=transition=fade:duration=${frameSec(half)}:` +
+          `offset=${frameSec(half)},unpremultiply=inplace=1[d${id}]`,
+      );
+      result = `d${id}`;
+    } else {
+      const { a, b } = sidesOn();
+      const xf = effect === 'dissolve' ? 'fade' : effect === 'wipe-left' ? 'wipeleft' : 'wiperight';
+      list.push(
+        `[${pm(a)}][${pm(b)}]xfade=transition=${xf}:duration=${frameSec(n)}:offset=0,` +
+          `unpremultiply=inplace=1[d${id}]`,
+      );
+      result = `d${id}`;
+    }
+    list.push(
+      `[${result}]settb=expr=${output.fps.den}/${output.fps.num},` +
+        `trim=start_frame=${layer.offsetFrames}:end_frame=${layer.offsetFrames + sliceFrames},` +
+        `setpts=PTS-STARTPTS[${out}]`,
+    );
+    return list;
+  };
+
   // ---- vídeo ----
   const videoLabels: string[] = [];
   plan.video.forEach((seg, k) => {
@@ -106,7 +212,12 @@ export function buildRenderCommand(
     } else {
       const exact = `format=${output.pixelFormat},trim=end_frame=${seg.frames},setpts=PTS-STARTPTS`;
       const conform = `fps=${fps},tpad=stop_mode=clone:stop=2`;
-      const openInput = (fragment: ClipFragment) => {
+      const openInput = (
+        fragment: Pick<
+          ClipFragment,
+          'assetId' | 'sourceStartUs' | 'sourceEndUs' | 'speed' | 'matte'
+        >,
+      ) => {
         // Resultado com alfa: o decodificador nativo de VP9 descartaria a transparência.
         const { matte } = fragment;
         const i = addInput(
@@ -131,6 +242,14 @@ export function buildRenderCommand(
         seg.layers.forEach((layer, j) => {
           const image = `fg${k}_${j}`;
           const composed = `mix${k}_${j}`;
+          if (isTransitionLayer(layer)) {
+            chains.push(
+              ...transitionChains(layer, `${k}_${j}`, image, openInput, seg.frames),
+              `[${under}][${image}]overlay=x=0:y=0:format=yuv420:eval=init[${composed}]`,
+            );
+            under = composed;
+            return;
+          }
           chains.push(
             `${openInput(layer)}${fitScale(W, H, layer.transform.scale)},setsar=1,` +
               `${conform},format=${layer.matte ? 'yuva420p' : output.pixelFormat}[${image}]`,
@@ -239,9 +358,14 @@ export function buildRenderCommand(
   plan.audio.forEach((seg, k) => {
     const label = `a${k}`;
     const i = addInput(pathOf(seg.assetId), seg.sourceStartUs, seg.sourceEndUs - seg.sourceStartUs);
+    // Transições (docs/22): silêncio antes do material, rampas de ¼ de seno na janela.
+    const lead = seg.leadSamples > 0 ? `adelay=delays=${seg.leadSamples}S:all=1,` : '';
+    const fades = seg.fades
+      .map((f) => `afade=t=${f.type}:ss=${f.startSample}:ns=${f.samples}:curve=qsin,`)
+      .join('');
     chains.push(
-      `[${i}:a:0]${fmt},asetpts=PTS-STARTPTS,atempo=${num(seg.speed)},` +
-        `apad=whole_len=${seg.samples},atrim=end_sample=${seg.samples},` +
+      `[${i}:a:0]${fmt},asetpts=PTS-STARTPTS,atempo=${num(seg.speed)},${lead}` +
+        `apad=whole_len=${seg.samples},atrim=end_sample=${seg.samples},${fades}` +
         `volume=${num(seg.gain)},adelay=delays=${seg.startSample}S:all=1[${label}]`,
     );
     audioLabels.push(`[${label}]`);

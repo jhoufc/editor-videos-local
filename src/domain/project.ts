@@ -12,16 +12,18 @@ import {
 } from './speech';
 import { isMicroseconds, type Microseconds } from './time';
 import { DEFAULT_TRANSFORM, isValidTransform, type ClipTransform } from './transform';
+import { isValidTransitionShape, type Transition } from './transitions';
 
 /**
  * 2 = Track.volume (CARTA 004, D-036); 3 = Clip.transform (CARTA 005.2, D-061);
  * 4 = Track.hidden/locked e canvas variável (CARTA 005.3, D-069);
  * 5 = Clip.matte, remoção de fundo (CARTA 006, D-083);
  * 6 = transcripts, captions e captionStyle (CARTA 007, D-091);
- * 7 = textos livres (`kind`) e efeitos de texto no estilo (D-098).
+ * 7 = textos livres (`kind`) e efeitos de texto no estilo (D-098);
+ * 8 = transições entre clipes (CARTA 008, D-104).
  * Migrações em serialization.ts.
  */
-export const CURRENT_SCHEMA_VERSION = 7;
+export const CURRENT_SCHEMA_VERSION = 8;
 export const MIN_SPEED = 0.5;
 export const MAX_SPEED = 2;
 /** Presets oferecidos na interface (o domínio aceita qualquer valor no intervalo). */
@@ -101,6 +103,8 @@ export interface Project {
   captions: Caption[];
   /** Estilo herdado pelas legendas sem ajuste próprio. */
   captionStyle: CaptionStyle;
+  /** Transições entre clipes adjacentes e nas bordas (docs/22). Reconciliadas a cada edição. */
+  transitions: Transition[];
 }
 
 export type IdFactory = () => string;
@@ -220,6 +224,7 @@ export function createProject({
     transcripts: [],
     captions: [],
     captionStyle: defaultCaptionStyle(width, height),
+    transitions: [],
   };
   return initialTracks === 'default' ? ensureDefaultTracks(base, newId) : base;
 }
@@ -432,6 +437,15 @@ export function validateProject(project: Project): string[] {
     issues.push('Legenda inválida.');
   }
   if (!isValidCaptionStyle(project.captionStyle)) issues.push('Estilo de legenda inválido.');
+  // Só a forma: elegibilidade (clipes, adjacência, duração) é da reconciliação (docs/22).
+  if (!Array.isArray(project.transitions)) {
+    issues.push('Lista de transições inválida.');
+  } else {
+    for (const t of project.transitions) {
+      if (!isValidTransitionShape(t)) issues.push('Transição inválida.');
+      else checkId(t.id, 'transição');
+    }
+  }
 
   if (issues.length === 0) {
     for (const track of project.tracks) {

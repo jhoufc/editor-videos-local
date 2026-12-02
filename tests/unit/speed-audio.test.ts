@@ -212,7 +212,7 @@ describe('schema 2 e migração (D-036, CA-004-12/13)', () => {
     const raw = JSON.parse(text);
     raw.extra = 'mantido';
     const p = unwrap(parseProject(JSON.stringify(raw)));
-    expect(p.schemaVersion).toBe(7);
+    expect(p.schemaVersion).toBe(8);
     expect(p.tracks.every((t) => t.volume === 1)).toBe(true);
     expect((p as unknown as { extra: string }).extra).toBe('mantido');
     expect(validateProject(p)).toEqual([]);

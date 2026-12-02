@@ -465,7 +465,7 @@ describe('transformação no projeto (T12, T21)', () => {
     delete raw.clips[0].transform;
     raw.clips[0].extra = 'mantido';
     const p = unwrap(parseProject(JSON.stringify(raw)));
-    expect(p.schemaVersion).toBe(7);
+    expect(p.schemaVersion).toBe(8);
     expect(p.clips[0]!.transform).toEqual({ scale: 1, x: 0, y: 0 });
     expect((p.clips[0] as unknown as { extra: string }).extra).toBe('mantido');
   });

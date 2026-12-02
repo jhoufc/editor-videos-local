@@ -15,6 +15,7 @@ import {
 import { emptyRegionAt, isGap, type TimelineGap } from '../../domain/gaps';
 import type { Project } from '../../domain/project';
 import { reconcileCaptions } from '../../domain/speech-ops';
+import { reconcileTransitions } from '../../domain/transitions';
 import type { Result } from '../../shared/result';
 
 /** Lacuna selecionada: um ponto dela, pois a lacuna é derivada dos clipes (D-062). */
@@ -33,6 +34,8 @@ export interface EditorDocument {
   selectedGap: GapSelection | null;
   /** Exclusiva com clipe e lacuna: o monitor edita um alvo por vez (T16). */
   selectedCaptionId: string | null;
+  /** Transição selecionada na timeline (exclusiva com as demais seleções). */
+  selectedTransitionId: string | null;
 }
 
 export type EditorState = EditorDocument | null;
@@ -46,7 +49,8 @@ export type EditorAction =
   | { type: 'saved'; project: Project; fileName: string }
   | { type: 'select'; clipId: string | null }
   | { type: 'selectGap'; gap: GapSelection }
-  | { type: 'selectCaption'; captionId: string };
+  | { type: 'selectCaption'; captionId: string }
+  | { type: 'selectTransition'; transitionId: string | null };
 
 export function editorReducer(state: EditorState, action: EditorAction): EditorState {
   if (action.type === 'load') {
@@ -57,20 +61,28 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       selectedClipId: null,
       selectedGap: null,
       selectedCaptionId: null,
+      selectedTransitionId: null,
     };
   }
   if (!state) return state;
   switch (action.type) {
     case 'close':
       return null;
-    case 'apply':
+    case 'apply': {
+      // Ponto único: toda edição mantém legendas ligadas e transições coerentes com os
+      // clipes, no MESMO passo do histórico (desfazer restaura tudo junto).
+      const before = state.history.present;
+      const next = reconcileTransitions(before, reconcileCaptions(before, action.project));
       return {
         ...state,
-        // Ponto único: toda edição mantém as legendas ligadas em sincronia com os clipes.
-        history: commit(state.history, reconcileCaptions(state.history.present, action.project)),
+        history: commit(state.history, next),
         selectedClipId: action.select === undefined ? state.selectedClipId : action.select,
         selectedGap: null,
+        selectedTransitionId: next.transitions.some((t) => t.id === state.selectedTransitionId)
+          ? state.selectedTransitionId
+          : null,
       };
+    }
     case 'undo':
       return { ...state, history: undo(state.history), selectedGap: null };
     case 'redo':
@@ -89,17 +101,39 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
         selectedClipId: action.clipId,
         selectedGap: null,
         selectedCaptionId: null,
+        selectedTransitionId: null,
       };
     case 'selectGap':
-      return { ...state, selectedClipId: null, selectedGap: action.gap, selectedCaptionId: null };
+      return {
+        ...state,
+        selectedClipId: null,
+        selectedGap: action.gap,
+        selectedCaptionId: null,
+        selectedTransitionId: null,
+      };
     case 'selectCaption':
       return {
         ...state,
         selectedClipId: null,
         selectedGap: null,
         selectedCaptionId: action.captionId,
+        selectedTransitionId: null,
+      };
+    case 'selectTransition':
+      return {
+        ...state,
+        selectedClipId: null,
+        selectedGap: null,
+        selectedCaptionId: null,
+        selectedTransitionId: action.transitionId,
       };
   }
+}
+
+/** Transição selecionada, se ainda existir (desfazer pode removê-la). */
+export function selectedTransition(state: EditorDocument) {
+  const id = state.selectedTransitionId;
+  return id ? state.history.present.transitions.find((t) => t.id === id) : undefined;
 }
 
 export const currentProject = (state: EditorDocument) => state.history.present;

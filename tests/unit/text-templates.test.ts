@@ -177,7 +177,7 @@ describe('compatibilidade e validação', () => {
       delete raw.captionStyle[k];
     }
     const p = unwrap(parseProject(JSON.stringify(raw)));
-    expect(p.schemaVersion).toBe(7);
+    expect(p.schemaVersion).toBe(8);
     expect(p.captions.every((c) => c.kind === 'caption')).toBe(true);
     expect(p.captionStyle).toMatchObject({ fill: true, box: false, shadow: false });
   });

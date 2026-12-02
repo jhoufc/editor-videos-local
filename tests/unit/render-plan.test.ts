@@ -9,7 +9,12 @@ import {
   type MediaAsset,
   type Project,
 } from '../../src/domain/project';
-import { buildRenderPlan, usToSample, type RenderPlan } from '../../src/domain/render-plan';
+import {
+  buildRenderPlan,
+  usToSample,
+  type ClipFragment,
+  type RenderPlan,
+} from '../../src/domain/render-plan';
 import { frameToUs } from '../../src/domain/time';
 import {
   missingCapabilities,
@@ -86,7 +91,9 @@ describe('plano de renderização (T3, D-043/D-044)', () => {
       const preview = resolvePreview(p, t);
       if (preview.kind === 'clip') {
         // A camada superior do plano é a mesma da prévia.
-        const top = seg.kind === 'layers' ? seg.layers.at(-1)! : seg.kind === 'clip' ? seg : null;
+        const top = (
+          seg.kind === 'layers' ? seg.layers.at(-1)! : seg.kind === 'clip' ? seg : null
+        ) as ClipFragment | null;
         expect(top).toMatchObject({ clipId: preview.clip.id });
         // origem do quadro = início do segmento + quadros decorridos × velocidade
         const expected =
@@ -140,7 +147,11 @@ describe('plano de renderização (T3, D-043/D-044)', () => {
       [cid(3), 0.5],
     ]);
     const imageClips = plan.video.flatMap((s) =>
-      s.kind === 'clip' ? [s.clipId] : s.kind === 'layers' ? s.layers.map((l) => l.clipId) : [],
+      s.kind === 'clip'
+        ? [s.clipId]
+        : s.kind === 'layers'
+          ? s.layers.map((l) => (l as ClipFragment).clipId)
+          : [],
     );
     expect(imageClips).toContain(cid(2)); // imagem continua
   });

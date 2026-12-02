@@ -24,6 +24,13 @@ import { clipAt, nextClipFrom, sequenceDurationUs, timelineToSourceUs } from './
 import { clipTimelineEndUs, type Clip, type MediaAsset, type Project, type Track } from './project';
 import type { Microseconds } from './time';
 import { transformedBox, type Box } from './transform';
+import {
+  activeTransitionOnTrack,
+  effectiveTransitions,
+  rawSourceUs,
+  transitionGain,
+  type ActiveTransition,
+} from './transitions';
 
 export type PreviewTarget =
   | {
@@ -157,6 +164,109 @@ export function resolveAudioSources(project: Project, t: Microseconds): AudioSou
     });
   }
   return sources;
+}
+
+/** Um trecho de imagem exibido numa faixa: o clipe sozinho ou um lado de transição. */
+export interface VisualPart {
+  role: 'plain' | 'from' | 'to';
+  clip: Clip;
+  asset: MediaAsset;
+  sourceUs: Microseconds;
+  /** Lado sem material neste instante: a imagem fica parada (docs/22). */
+  frozen: boolean;
+}
+
+export interface VisualTrack {
+  track: Track;
+  parts: VisualPart[];
+  transition: ActiveTransition | null;
+}
+
+/**
+ * Faixas visíveis em `t`, de baixo para cima, com o que cada uma mostra: o mesmo que
+ * `resolveLayers` fora das transições e os dois lados (com progresso) dentro delas.
+ */
+export function resolveVisualTracks(project: Project, t: Microseconds): VisualTrack[] {
+  if (t >= sequenceDurationUs(project)) return [];
+  const plain = new Map(resolveLayers(project, t).map((l) => [l.track.id, l]));
+  const list = effectiveTransitions(project);
+  const result: VisualTrack[] = [];
+  for (const track of visibleVideoTracksTopDown(project)) {
+    const active = activeTransitionOnTrack(project, track.id, t, list);
+    if (active) {
+      const parts: VisualPart[] = [];
+      for (const role of ['from', 'to'] as const) {
+        const side = active[role];
+        if (side) parts.push({ role, ...side });
+      }
+      if (parts.length > 0) result.unshift({ track, parts, transition: active });
+      continue;
+    }
+    const layer = plain.get(track.id);
+    if (layer) {
+      result.unshift({
+        track,
+        transition: null,
+        parts: [
+          {
+            role: 'plain',
+            clip: layer.clip,
+            asset: layer.asset,
+            sourceUs: layer.sourceUs,
+            frozen: false,
+          },
+        ],
+      });
+    }
+  }
+  return result;
+}
+
+/** Voz de áudio da prévia: uma fonte com ganho já multiplicado pela rampa da transição. */
+export interface AudioVoice extends AudioSource {
+  role: 'plain' | 'from' | 'to';
+  /** Rampa da transição (1 fora dela); `gain` já inclui este fator. */
+  envelope: number;
+}
+
+/**
+ * Fontes de áudio em `t` com as transições (D-101): dentro de uma janela, a faixa tem até
+ * duas vozes com ganho de potência constante; lado sem material fica em silêncio.
+ */
+export function resolveAudioVoices(project: Project, t: Microseconds): AudioVoice[] {
+  const list = effectiveTransitions(project);
+  const voices: AudioVoice[] = [];
+  for (const source of resolveAudioSources(project, t)) {
+    const active =
+      source.track.kind === 'video'
+        ? activeTransitionOnTrack(project, source.track.id, t, list)
+        : null;
+    if (!active) voices.push({ ...source, role: 'plain', envelope: 1 });
+  }
+  for (const track of videoTracksTopDown(project)) {
+    const active = activeTransitionOnTrack(project, track.id, t, list);
+    if (!active) continue;
+    const gains = transitionGain(active.progress);
+    for (const role of ['from', 'to'] as const) {
+      const side = active[role];
+      if (!side || side.frozen || !side.asset.audio) continue;
+      // Para o som, "congelar" é silêncio: só a mídia real dentro de [0, duração).
+      const raw = rawSourceUs(side.clip, t);
+      if (raw < 0 || raw >= side.asset.durationUs) continue;
+      voices.push({
+        role,
+        track,
+        clip: side.clip,
+        asset: side.asset,
+        sourceUs: raw,
+        speed: side.clip.speed,
+        gain: trackGain(track) * gains[role],
+        envelope: gains[role],
+        clipEndUs: clipTimelineEndUs(side.clip),
+      });
+    }
+  }
+  return voices;
 }
 
 /** Descrição completa de um instante: imagem visível + fontes sonoras (contrato). */

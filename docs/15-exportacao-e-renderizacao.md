@@ -147,3 +147,6 @@ Fragmento com efeito sempre passa pela composição com `overlay`, lendo o resul
 
 ## Legendas (CARTA 007)
 Depois da composição, um `drawtext` por linha, com fonte do sistema, linha de base e texto em arquivo. Exportar 100 s custou 38,2 s sem legendas, 39,1 s com 43 e 41,1 s com 400. Fonte ausente bloqueia antes de renderizar.
+
+## Transições (CARTA 008)
+As fatias são cortadas também nas bordas das janelas de transição. A faixa em transição vira uma camada: cada lado é lido para a janela inteira num canvas transparente do projeto (com `tpad` para congelar onde falta material), os lados se somam com alfa pré-multiplicado (`premultiply` + `xfade` + `unpremultiply`; deslizar por `overlay` com posição pelo tempo do quadro; mergulhos em dois estágios com base de tempo de meio quadro), e o resultado é recortado à fatia e composto como qualquer camada. O áudio do clipe é estendido pelas alças, com `afade curve=qsin`. Custo medido: sequência de 10 s em 1080p, 2,64 s sem transição e 4,20 s com um dissolver de 1 s. Detalhes em `docs/22`.

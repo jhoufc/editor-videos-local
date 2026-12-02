@@ -81,3 +81,8 @@ Aprimorar preview e desempenho antes de GPU, proxies ou novas plataformas.
 - Adaptador: `adapters/asr/whisper-ffmpeg.ts` monta argumentos e interpreta a saída.
 - Main: `transcription/transcription-service.ts`, tarefa única, e 4 canais IPC específicos.
 - Renderer: painéis, `CaptionOverlay` em SVG lógico e `CaptionLane`. Detalhes em `docs/21`.
+
+## Transições (CARTA 008)
+- Domínio: `transitions.ts` (modelo, elegibilidade, reconciliação, `transitionVisual`/`transitionGain`), `preview.ts` (`resolveVisualTracks`, `resolveAudioVoices`) e `render-plan.ts` (camadas `transition`).
+- Adaptador: `render-command.ts` monta os filtros a partir de uma lista fechada de efeitos e números validados.
+- Renderer: `PlaybackController` com dois `<video>` e duas vozes por faixa; `TransitionMarks` na timeline e `TransitionsPanel` na lateral. Nenhum canal IPC novo; a abertura do projeto informa `droppedTransitions`. Detalhes em `docs/22`.

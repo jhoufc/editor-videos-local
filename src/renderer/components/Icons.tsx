@@ -77,3 +77,27 @@ export const FullscreenIcon = ({ exit }: { exit: boolean }) => (
     />
   </Svg>
 );
+
+/** Aba Propriedades: controles deslizantes. */
+export const SlidersIcon = () => (
+  <Svg>
+    <path d="M2.5 4.5h11M2.5 11.5h11" />
+    <circle cx="6" cy="4.5" r="1.6" fill="var(--panel)" />
+    <circle cx="10.5" cy="11.5" r="1.6" fill="var(--panel)" />
+  </Svg>
+);
+
+/** Aba Transições: dois quadros sobrepostos. */
+export const TransitionIcon = () => (
+  <Svg>
+    <rect x="2" y="3.5" width="7.5" height="6" rx="1" />
+    <rect x="6.5" y="6.5" width="7.5" height="6" rx="1" fill="var(--panel)" />
+  </Svg>
+);
+
+/** Aba Transcrição: linhas de texto. */
+export const TextLinesIcon = () => (
+  <Svg>
+    <path d="M2.5 4h11M2.5 7h11M2.5 10h8M2.5 13h5" />
+  </Svg>
+);

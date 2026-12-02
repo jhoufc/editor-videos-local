@@ -33,7 +33,7 @@ describe('createProject', () => {
       newId: sequentialIds(),
     });
     expect(project).toMatchObject({
-      schemaVersion: 7,
+      schemaVersion: 8,
       name: 'Meu vídeo',
       width: 1920,
       height: 1080,

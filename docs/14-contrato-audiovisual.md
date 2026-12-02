@@ -107,3 +107,6 @@ Efeito ativo troca a imagem do clipe pelo resultado com alfa, mantendo geometria
 
 ## Legendas (CARTA 007)
 Legenda aparece em [início, fim) da sequência, acima de todas as camadas, com a mesma geometria na prévia e no MP4. Transcrição usa o tempo da mídia e acompanha aparo e velocidade pelo mesmo mapeamento dos clipes. Detalhes em `docs/21`.
+
+## Transições (CARTA 008)
+Numa janela de transição, a faixa mostra os dois lados (A além da saída, B antes da entrada, pelas alças da mídia) com a aparência de `transitionVisual(p)`, somados com alfa pré-multiplicado e compostos sobre as faixas de baixo. O som de cada lado recebe a rampa de potência constante de `transitionGain(p)`, multiplicada pelo ganho da faixa. Sem material: imagem parada, som em silêncio. A duração da sequência não muda. Detalhes em `docs/22`.
